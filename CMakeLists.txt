@@ -8,6 +8,7 @@ add_library(spiral_core STATIC
     src/spiral_layout.c
     src/spiral_config.c
     src/spiral_widgets.c
+    src/spiral_settings.c
 )
 
 target_include_directories(spiral_core PUBLIC
