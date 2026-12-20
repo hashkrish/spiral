@@ -1,0 +1,1046 @@
+#include "spiral_apps.h"
+#include "spiral_config.h"
+#include "spiral_layout.h"
+#include "spiral_learner.h"
+#include "spiral_search.h"
+#include "spiral_settings.h"
+#include "spiral_widgets.h"
+
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+static void assert_spiral_invariants(const struct spiral_layout *l, int min_gap) {
+    assert(l->cell_count > 0);
+    assert(l->bounds_x >= 0 && l->bounds_y >= 0);
+    assert(l->bounds_x + l->bounds_w <= l->output_w);
+    assert(l->bounds_y + l->bounds_h <= l->output_h);
+
+    for (int i = 0; i < l->cell_count; i++) {
+        const struct spiral_rect *a = &l->rects[i];
+        assert(a->w == a->h && a->w > 0);
+        assert(a->x >= l->bounds_x && a->y >= l->bounds_y);
+        assert(a->x + a->w <= l->bounds_x + l->bounds_w);
+        assert(a->y + a->h <= l->bounds_y + l->bounds_h);
+        for (int j = i + 1; j < l->cell_count; j++) {
+            const struct spiral_rect *b = &l->rects[j];
+            bool sep = (a->x >= b->x + b->w + min_gap) || (b->x >= a->x + a->w + min_gap) ||
+                       (a->y >= b->y + b->h + min_gap) || (b->y >= a->y + a->h + min_gap);
+            assert(sep);
+        }
+    }
+
+    if (l->cell_count >= 2) {
+        double cx0 = l->rects[0].x + l->rects[0].w * 0.5;
+        double cy0 = l->rects[0].y + l->rects[0].h * 0.5;
+        double prev_theta = 0.0;
+        double prev_r = 0.0;
+        for (int i = 1; i < l->cell_count; i++) {
+            double dx = (l->rects[i].x + l->rects[i].w * 0.5) - cx0;
+            double dy = cy0 - (l->rects[i].y + l->rects[i].h * 0.5); /* screen Y down -> CCW up */
+            double r = hypot(dx, dy);
+            double theta = atan2(dy, dx);
+            if (i == 1) {
+                assert(dx > 0.0 && fabs(dy) <= 1.0);
+                theta = 0.0;
+            } else {
+                while (theta <= prev_theta) theta += 2.0 * M_PI;
+                assert(theta > prev_theta);
+                assert(r + 1.5 >= prev_r);
+            }
+            prev_theta = theta;
+            prev_r = r;
+        }
+    }
+}
+
+static void test_max_cells(void) {
+    assert(spiral_normalize_max_cells(0) == 9);
+    assert(spiral_normalize_max_cells(-5) == 9);
+    assert(spiral_normalize_max_cells(9) == 9);
+    assert(spiral_normalize_max_cells(16) == 16);
+    assert(spiral_normalize_max_cells(25) == 25);
+    assert(spiral_normalize_max_cells(120) == SPIRAL_MAX_CELLS);
+
+    assert(spiral_step_max_cells(9, -1) == 9);
+    assert(spiral_step_max_cells(9, +1) == 25);
+    assert(spiral_step_max_cells(25, +1) == 49);
+    assert(spiral_step_max_cells(49, +1) == 81);
+    assert(spiral_step_max_cells(81, +1) == 81);
+    assert(spiral_step_max_cells(30, -1) == 25);
+    assert(spiral_step_max_cells(30, +1) == 49);
+    printf("PASS: test_max_cells\n");
+}
+
+static void test_layout_hit_test(void) {
+    struct spiral_layout layout;
+    spiral_compute_layout(&layout, 9, 1280, 800, 44, 42, 0, 0.0, -1);
+    assert(layout.cell_count == 9);
+    assert(layout.cell_size > 100);
+    assert_spiral_invariants(&layout, layout.gap);
+
+    for (int i = 0; i < layout.cell_count; i++) {
+        const struct spiral_rect *rc = &layout.rects[i];
+        assert(rc->w == rc->h); /* Square cells */
+        int hit = spiral_hit_test(&layout, rc->x + rc->w * 0.5, rc->y + rc->h * 0.5);
+        assert(hit == i);
+    }
+    assert(spiral_hit_test(&layout, 2, 2) == -1);
+    printf("PASS: test_layout_hit_test\n");
+}
+
+static void test_centered_spiral(void) {
+    const int screens[][2] = {{1280, 800}, {1920, 1080}, {390, 700}, {640, 360}};
+    const int counts[] = { 9, 16, 25, 49, 81 };
+    for (size_t s = 0; s < sizeof(screens) / sizeof(screens[0]); s++) {
+        for (size_t c = 0; c < sizeof(counts) / sizeof(counts[0]); c++) {
+            struct spiral_layout l = {0};
+            spiral_layout_ui(&l, counts[c], screens[s][0], screens[s][1], 0, 0.0, -1);
+            assert(l.bounds_x >= 0 && l.bounds_y > 0);
+            assert(l.bounds_x + l.bounds_w <= l.output_w);
+            assert(l.bounds_y + l.bounds_h <= l.output_h);
+            assert(abs(l.output_w - l.bounds_w - 2 * l.bounds_x) <= 1);
+            assert(abs(l.output_h - l.bounds_h - 2 * l.bounds_y) <= 1);
+            assert_spiral_invariants(&l, l.gap);
+            assert(spiral_hit_test(&l, l.bounds_x, l.bounds_y - 1) == -1);
+            assert(spiral_hit_test(&l, l.bounds_x, l.bounds_y + l.bounds_h) == -1);
+            for (int i = 0; i < l.cell_count; i++) {
+                struct spiral_rect r = l.rects[i];
+                assert(r.w == r.h && r.w > 0);
+                assert(spiral_hit_test(&l, r.x + r.w / 2, r.y + r.h / 2) == i);
+            }
+        }
+    }
+    printf("PASS: test_centered_spiral\n");
+}
+
+static void test_sparse_spiral(void) {
+    struct spiral_layout l;
+    spiral_layout_ui(&l, 9, 1280, 800, 0, 0.0, -1);
+    assert(spiral_move_rank(&l, 0, 0, 1, 0) == -1);
+    assert(spiral_move_rank(&l, 1, 0, 0, 1) == 0);
+    assert(spiral_move_rank(&l, 9, 0, 0, 1) == 1);
+    assert(spiral_move_rank(&l, 9, 0, -1, 0) == 3);
+    assert(spiral_move_rank(&l, 9, 0, 0, -1) == 5);
+    assert(spiral_move_rank(&l, 9, 0, 1, 0) == 7);
+    assert(spiral_move_rank(&l, 9, 1, 0, 1) == 5);
+    assert(spiral_move_rank(&l, 9, 5, 0, -1) == 1);
+    assert(spiral_move_rank(&l, 9, 3, -1, 0) == 7);
+
+    /* Exact active-count spiral stays compact for sparse/filtered views (e.g. search = 2 cells) */
+    spiral_layout_ui(&l, 2, 1280, 800, 0, 0.04, -1);
+    assert(l.cell_count == 2);
+    assert(l.cell_size <= 220 && l.cell_size >= 100);
+    assert_spiral_invariants(&l, l.gap);
+
+    struct spiral_config cfg;
+    struct spiral_learner learner;
+    spiral_config_init_defaults(&cfg);
+    for (size_t i = 0; i < cfg.widget_count; i++) cfg.widgets[i].enabled = i == 4;
+    spiral_learner_init(&learner, &cfg);
+    spiral_learner_rank(&learner, &cfg, NULL, time(NULL));
+    assert(learner.ranked_count == 1 && learner.ordered_indices[0] == 4);
+    cfg.widgets[4].enabled = false;
+    spiral_learner_rank(&learner, &cfg, NULL, time(NULL));
+    assert(learner.ranked_count == 0);
+    printf("PASS: test_sparse_spiral\n");
+}
+
+static void test_learner_ranking_and_persistence(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    assert(cfg.widget_count == 12);
+
+    struct spiral_widget_store widgets;
+    spiral_widgets_init(&widgets);
+    spiral_widgets_refresh(&widgets, &cfg, NULL, 0);
+
+    struct spiral_learner l;
+    spiral_learner_init(&l, &cfg);
+    time_t now = time(NULL);
+
+    /* Pin weather (index 9) -> should move to center rank 0 */
+    int weather_idx = -1;
+    for (size_t i = 0; i < cfg.widget_count; i++) {
+        if (strcmp(cfg.widgets[i].id, "weather") == 0) weather_idx = (int)i;
+    }
+    assert(weather_idx >= 0);
+
+    spiral_learner_toggle_pin(&l, (size_t)weather_idx, now);
+    spiral_learner_record_click(&l, (size_t)weather_idx, now);
+    spiral_learner_record_dwell(&l, (size_t)weather_idx, 120.0, now);
+    spiral_learner_rank(&l, &cfg, &widgets, now);
+    assert(l.ordered_indices[0] == weather_idx);
+
+    /* Apply prompt for music -> should boost media */
+    spiral_learner_toggle_pin(&l, (size_t)weather_idx, now); /* unpin */
+    spiral_learner_apply_prompt(&l, &cfg, "music & relax", now);
+    spiral_learner_rank(&l, &cfg, &widgets, now);
+    assert(l.total_interactions >= 2);
+
+    /* Save & reload via SQLite3 DB */
+    char tmp[] = "/tmp/spiral_test_learner.db";
+    char tmp_wal[] = "/tmp/spiral_test_learner.db-wal";
+    char tmp_shm[] = "/tmp/spiral_test_learner.db-shm";
+    unlink(tmp); unlink(tmp_wal); unlink(tmp_shm);
+
+    int term_idx = -1, notes_idx = -1;
+    for (size_t i = 0; i < cfg.widget_count; i++) {
+        if (strcmp(cfg.widgets[i].id, "terminal") == 0) term_idx = (int)i;
+        if (strcmp(cfg.widgets[i].id, "notes") == 0) notes_idx = (int)i;
+    }
+    assert(term_idx >= 0 && notes_idx >= 0);
+
+    /* Transitions, app focus, idle, search choice, and dismiss penalty */
+    spiral_learner_record_click(&l, (size_t)term_idx, now);
+    spiral_learner_record_click(&l, (size_t)notes_idx, now);
+    spiral_learner_record_click(&l, (size_t)term_idx, now);
+    spiral_learner_record_focus(&l, term_idx, "foot", "nvim main.c", now);
+    spiral_learner_record_app_dwell(&l, term_idx, "foot", "nvim main.c", 45.0, now);
+    spiral_learner_record_idle(&l, true, 125, now);
+    spiral_learner_record_idle(&l, false, 180, now);
+    spiral_learner_record_search_select(&l, "term", "widget", "terminal", "Terminal", term_idx, now);
+    spiral_learner_record_search_select(&l, "term", "widget", "terminal", "Terminal", term_idx, now);
+    assert(spiral_learner_search_boost(&l, "widget", "terminal") == 30);
+
+    spiral_learner_rank(&l, &cfg, &widgets, now);
+    double notes_before = l.stats[notes_idx].local_score;
+    spiral_learner_demote(&l, (size_t)notes_idx, now);
+    spiral_learner_demote(&l, (size_t)notes_idx, now); /* toggle pinned back to 0, dismisses = 2 */
+    assert(l.stats[notes_idx].pinned == 0 && l.stats[notes_idx].dismisses == 2);
+    spiral_learner_rank(&l, &cfg, &widgets, now);
+    assert(l.stats[notes_idx].local_score < notes_before); /* dismiss penalty applied */
+
+    char summary[2048];
+    spiral_learner_format_summary(&l, &cfg, summary, sizeof(summary));
+    assert(strstr(summary, "transitions:") != NULL);
+    assert(strstr(summary, "terminal -> notes") != NULL);
+    assert(strstr(summary, "active_app=foot") != NULL);
+    assert(strstr(summary, "recent_searches:") != NULL);
+    assert(strstr(summary, "dismiss=2") != NULL);
+
+    assert(spiral_learner_save(&l, tmp));
+    assert(l.pending_event_count == 0 && l.pending_search_count == 0);
+
+    struct spiral_learner l2;
+    spiral_learner_init(&l2, &cfg);
+    assert(spiral_learner_load(&l2, tmp));
+    assert(l2.stats[weather_idx].clicks == 1);
+    assert(l2.stats[weather_idx].total_dwell_sec >= 119.0);
+    assert(l2.stats[notes_idx].dismisses == 2);
+    assert(l2.transition_count >= 2);
+    assert(l2.app_focus_count == 1 && strcmp(l2.app_focus[0].app_id, "foot") == 0);
+    assert(strcmp(l2.app_focus[0].title, "nvim main.c") == 0);
+    assert(l2.app_focus[0].dwell_sec >= 44.0);
+    assert(l2.search_choice_count == 2);
+    assert(spiral_learner_search_boost(&l2, "widget", "terminal") == 30);
+    assert(l2.event_count >= 6);
+    unlink(tmp); unlink(tmp_wal); unlink(tmp_shm);
+
+    /* Legacy learner.json auto-imports transparently into spiral.db */
+    char leg_json[] = "/tmp/spiral_test_legacy.json";
+    char leg_db[] = "/tmp/spiral.db";
+    char leg_wal[] = "/tmp/spiral.db-wal";
+    char leg_shm[] = "/tmp/spiral.db-shm";
+    unlink(leg_json); unlink(leg_db); unlink(leg_wal); unlink(leg_shm);
+    FILE *lj = fopen(leg_json, "w"); assert(lj);
+    fputs("{\"total_interactions\":7,\"last_insight\":\"migrated\","
+          "\"widgets\":[{\"id\":\"clock\",\"clicks\":5,\"dwell\":30.0,\"dismisses\":1}]}\n", lj);
+    fclose(lj);
+    struct spiral_learner l3;
+    spiral_learner_init(&l3, &cfg);
+    assert(spiral_learner_load(&l3, leg_json));
+    assert(l3.total_interactions == 7);
+    assert(strcmp(l3.last_insight, "migrated") == 0);
+    int clock_idx = -1;
+    for (size_t i = 0; i < cfg.widget_count; i++) {
+        if (strcmp(cfg.widgets[i].id, "clock") == 0) clock_idx = (int)i;
+    }
+    assert(clock_idx >= 0 && l3.stats[clock_idx].clicks == 5 && l3.stats[clock_idx].dismisses == 1);
+    assert(access(leg_db, F_OK) == 0);
+    unlink(leg_json); unlink(leg_db); unlink(leg_wal); unlink(leg_shm);
+
+    /* Apply LLM scores */
+    const char *ids[] = { "ai" };
+    double scores[] = { 1.0 };
+    const char *hints[] = { "Model ready" };
+    spiral_learner_apply_llm(&l2, &cfg, ids, scores, hints, 1, "LLM ranked AI high");
+    assert(strcmp(l2.last_insight, "LLM ranked AI high") == 0);
+
+    printf("PASS: test_learner_ranking_and_persistence\n");
+}
+
+static void test_config_roundtrip_and_widgets(void) {
+    char tmp[] = "/tmp/spiral_test_config.conf";
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    cfg.max_cells = 25;
+    cfg.cell_size = 160;
+    cfg.cell_gap = 24;
+    cfg.cell_shrink = 0.06;
+    cfg.show_numbers = true;
+    cfg.weather_fetch = true;
+    snprintf(cfg.weather_location, sizeof(cfg.weather_location), "Bengaluru");
+    cfg.llm.provider = LLM_PROVIDER_OPENAI;
+    snprintf(cfg.llm.endpoint, sizeof(cfg.llm.endpoint), "http://127.0.0.1:8080/v1/chat/completions");
+    snprintf(cfg.llm.model, sizeof(cfg.llm.model), "test-model");
+    snprintf(cfg.llm.api_key, sizeof(cfg.llm.api_key), "secret-token");
+    cfg.llm.timeout_ms = 4000;
+    cfg.llm.sync_interval_sec = 120;
+    cfg.llm.blend_weight = 0.70;
+    snprintf(cfg.theme.accent_hex, sizeof(cfg.theme.accent_hex), "#123456");
+    snprintf(cfg.theme.ok_hex, sizeof(cfg.theme.ok_hex), "#00ff88");
+    snprintf(cfg.theme.warn_hex, sizeof(cfg.theme.warn_hex), "#ff5500");
+    snprintf(cfg.theme.wallpaper_path, sizeof(cfg.theme.wallpaper_path), "~/Pictures/wall.png");
+    cfg.theme.cell_shape = CELL_SHAPE_HEXAGON;
+    cfg.theme.opacity = 0.72;
+    cfg.theme.blur = 20;
+
+    char new_id[SPIRAL_STR_SMALL];
+    assert(spiral_config_add_custom_widget(&cfg, new_id, sizeof(new_id)));
+    assert(strcmp(new_id, "custom_1") == 0);
+    assert(cfg.widget_count == 13);
+    snprintf(cfg.widgets[12].title, sizeof(cfg.widgets[12].title), "Editor");
+    snprintf(cfg.widgets[12].app_cmd, sizeof(cfg.widgets[12].app_cmd), "foot -e nvim");
+    assert(!spiral_config_remove_widget(&cfg, 0)); /* Built-in cannot be removed */
+
+    assert(spiral_config_save(&cfg, tmp));
+
+    struct spiral_config cfg2;
+    spiral_config_init_defaults(&cfg2);
+    assert(spiral_config_load(&cfg2, tmp));
+    assert(cfg2.max_cells == 25);
+    assert(cfg2.cell_size == 160);
+    assert(cfg2.cell_gap == 24);
+    assert(cfg2.cell_shrink > 0.059 && cfg2.cell_shrink < 0.061);
+    assert(cfg2.show_numbers == true);
+    assert(cfg2.weather_fetch == true);
+    assert(strcmp(cfg2.weather_location, "Bengaluru") == 0);
+    assert(cfg2.llm.provider == LLM_PROVIDER_OPENAI);
+    assert(strcmp(cfg2.llm.model, "test-model") == 0);
+    assert(strcmp(cfg2.llm.api_key, "secret-token") == 0);
+    assert(cfg2.llm.timeout_ms == 4000);
+    assert(cfg2.llm.sync_interval_sec == 120);
+    assert(cfg2.llm.blend_weight > 0.69 && cfg2.llm.blend_weight < 0.71);
+    assert(strcmp(cfg2.theme.accent_hex, "#123456") == 0);
+    assert(strcmp(cfg2.theme.ok_hex, "#00ff88") == 0);
+    assert(strcmp(cfg2.theme.warn_hex, "#ff5500") == 0);
+    assert(strcmp(cfg2.theme.wallpaper_path, "~/Pictures/wall.png") == 0);
+    assert(cfg2.theme.cell_shape == CELL_SHAPE_HEXAGON);
+    assert(cfg2.theme.opacity > 0.71 && cfg2.theme.opacity < 0.73);
+    assert(cfg2.theme.blur == 20);
+    assert(cfg2.widget_count == 13);
+    assert(strcmp(cfg2.widgets[12].id, "custom_1") == 0);
+    assert(strcmp(cfg2.widgets[12].title, "Editor") == 0);
+
+    assert(spiral_config_remove_widget(&cfg2, 12));
+    assert(cfg2.widget_count == 12);
+    unlink(tmp);
+    printf("PASS: test_config_roundtrip_and_widgets\n");
+}
+
+static void test_fixed_cell_size(void) {
+    assert(spiral_normalize_cell_size(-10) == 0);
+    assert(spiral_normalize_cell_size(0) == 0);
+    assert(spiral_normalize_cell_size(20) == SPIRAL_CELL_SIZE_MIN);
+    assert(spiral_normalize_cell_size(160) == 160);
+    assert(spiral_normalize_cell_size(900) == SPIRAL_CELL_SIZE_MAX);
+
+    assert(spiral_next_cell_size_preset(0, -1) == 0);
+    assert(spiral_next_cell_size_preset(0, +1) == 96);
+    assert(spiral_next_cell_size_preset(96, +1) == 128);
+    assert(spiral_next_cell_size_preset(150, +1) == 160);
+    assert(spiral_next_cell_size_preset(150, -1) == 128);
+    assert(spiral_next_cell_size_preset(320, +1) == 320);
+
+    struct spiral_layout l = {0};
+    spiral_layout_ui(&l, 9, 1280, 800, 160, 0.0, -1);
+    assert(l.cell_size == 160);
+    assert(l.rects[0].w == 160 && l.rects[0].h == 160);
+    assert(abs(l.output_w - l.bounds_w - 2 * l.bounds_x) <= 1);
+    assert(abs(l.output_h - l.bounds_h - 2 * l.bounds_y) <= 1);
+    assert_spiral_invariants(&l, l.gap);
+
+    /* Oversized fixed cell size gracefully fits inside viewport */
+    spiral_layout_ui(&l, 9, 1280, 800, 320, 0.0, -1);
+    assert(l.bounds_w <= 1232 && l.bounds_h <= 720);
+    assert(l.cell_size < 320 && l.cell_size > 0);
+    assert(l.bounds_x >= 0 && l.bounds_y >= 0);
+    assert_spiral_invariants(&l, l.gap);
+
+    /* 25 cells with fixed 96px stays exact on 1280x800 */
+    spiral_layout_ui(&l, 25, 1280, 800, 96, 0.0, -1);
+    assert(l.cell_size == 96);
+    assert(l.cell_count == 25);
+    assert_spiral_invariants(&l, l.gap);
+
+    /* Progressive per-rank spiral cell shrink */
+    assert(spiral_normalize_cell_shrink(-0.5) == 0.0);
+    assert(spiral_normalize_cell_shrink(0.04) > 0.039 && spiral_normalize_cell_shrink(0.04) < 0.041);
+    assert(spiral_normalize_cell_shrink(0.9) == SPIRAL_CELL_SHRINK_MAX);
+    spiral_layout_ui(&l, 9, 1280, 800, 0, 0.04, -1);
+    assert(l.rects[0].w == l.cell_size && l.rects[0].h == l.cell_size);
+    for (int i = 1; i < l.cell_count; i++) {
+        assert(l.rects[i].w == l.rects[i].h);
+        assert(l.rects[i].w < l.rects[i - 1].w);
+    }
+    assert_spiral_invariants(&l, l.gap);
+    spiral_layout_ui(&l, 25, 1280, 800, 0, 0.04, -1);
+    assert(l.rects[0].w == l.cell_size);
+    assert(l.rects[24].w < l.rects[12].w && l.rects[12].w < l.rects[0].w);
+    assert(l.rects[24].w > 50);
+    assert_spiral_invariants(&l, l.gap);
+
+    /* Configurable cell gap */
+    assert(spiral_normalize_cell_gap(-5) == -1);
+    assert(spiral_normalize_cell_gap(0) == 0);
+    assert(spiral_normalize_cell_gap(24) == 24);
+    assert(spiral_normalize_cell_gap(200) == SPIRAL_CELL_GAP_MAX);
+    spiral_layout_ui(&l, 9, 1280, 800, 0, 0.0, 28);
+    assert(l.gap == 28);
+    assert(l.rects[1].x - (l.rects[0].x + l.rects[0].w) == 28);
+    assert_spiral_invariants(&l, 28);
+    spiral_layout_ui(&l, 9, 1280, 800, 0, 0.0, 0);
+    assert(l.gap == 0);
+    assert(l.rects[1].x == l.rects[0].x + l.rects[0].w);
+    assert_spiral_invariants(&l, 0);
+
+    /* Spiral step (Ctrl+n/p) and row edges (0/$) */
+    assert(spiral_step_rank(0, 0, +1) == -1);
+    assert(spiral_step_rank(9, 0, +1) == 1);
+    assert(spiral_step_rank(9, 0, -1) == 8);
+    assert(spiral_step_rank(9, 8, +1) == 0);
+    spiral_layout_ui(&l, 9, 1280, 800, 0, 0.0, -1);
+    /* Middle band of 9-cell spiral: left=rank5, center=rank0, right=rank1 */
+    assert(spiral_row_edge_rank(&l, 9, 0, -1) == 5);
+    assert(spiral_row_edge_rank(&l, 9, 0, +1) == 1);
+    /* Top band of 9-cell spiral: left=rank4, top=rank3, right=rank2 */
+    assert(spiral_row_edge_rank(&l, 9, 3, -1) == 4);
+    assert(spiral_row_edge_rank(&l, 9, 3, +1) == 2);
+
+    printf("PASS: test_fixed_cell_size\n");
+}
+
+static void test_settings_search_and_editing(void) {
+    char tmp[] = "/tmp/spiral_test_settings.conf";
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    snprintf(cfg.config_path, sizeof(cfg.config_path), "%s", tmp);
+
+    struct spiral_settings st;
+    spiral_settings_init(&st, &cfg);
+    assert(st.item_count > 50);
+
+    /* Root view is a 9-cell spiral */
+    assert(st.view == SVIEW_ROOT);
+    assert(st.cell_count == 9);
+    assert(st.cells[0].kind == SCELL_HUB);
+    spiral_settings_compute_layout(&st, &cfg, 1280, 800);
+    assert(st.layout.cell_count == 9);
+
+    /* Navigate into LLM & AI -> 9-cell spiral */
+    spiral_settings_set_view(&st, &cfg, SVIEW_LLM, -1);
+    assert(st.cell_count == 9);
+    spiral_settings_compute_layout(&st, &cfg, 1280, 800);
+    assert(st.layout.cell_count == 9);
+
+    /* Default numbering is off (opt-in) */
+    assert(cfg.show_numbers == false);
+
+    /* Navigate into General -> 18-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers & auto_add settings */
+    spiral_settings_set_view(&st, &cfg, SVIEW_GENERAL, -1);
+    assert(st.cell_count == 18);
+    spiral_settings_compute_layout(&st, &cfg, 1280, 800);
+    assert(st.layout.cell_count == 18);
+
+    /* Toggle show_numbers via search */
+    spiral_settings_set_search(&st, &cfg, "show_numbers");
+    assert(st.match_count == 1);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.show_numbers == true);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.show_numbers == false);
+    spiral_settings_clear_search(&st, &cfg);
+
+    /* Built-in widget detail -> 9-cell spiral */
+    spiral_settings_set_view(&st, &cfg, SVIEW_WIDGET_DETAIL, 0);
+    assert(st.cell_count == 9);
+    /* Back returns to Widgets, then Root, then Close */
+    assert(spiral_settings_back(&st, &cfg) == SETTINGS_CHG_NONE);
+    assert(st.view == SVIEW_WIDGETS);
+    assert(spiral_settings_back(&st, &cfg) == SETTINGS_CHG_NONE);
+    assert(st.view == SVIEW_ROOT);
+    assert(spiral_settings_back(&st, &cfg) == SETTINGS_CHG_CLOSE);
+
+    /* Search hides mismatches globally across all views */
+    spiral_settings_set_view(&st, &cfg, SVIEW_THEME, -1);
+    spiral_settings_begin_search(&st);
+    spiral_settings_search_append(&st, &cfg, "endpoint");
+    assert(st.match_count == 3); /* endpoint, model, api_key descriptions */
+    assert(st.cell_count == 4);  /* center hub + 3 matches only */
+    assert(st.selected_rank == 1);
+    spiral_settings_set_search(&st, &cfg, "endpoint url");
+    assert(st.match_count == 1);
+    assert(st.cell_count == 2);
+    int idx = spiral_settings_item_at_rank(&st, 1);
+    assert(idx >= 0 && strcmp(st.items[idx].key, "endpoint") == 0);
+
+    /* Multi-token AND search hides mismatches */
+    spiral_settings_set_search(&st, &cfg, "clock accent");
+    assert(st.match_count == 1);
+    assert(st.cell_count == 2);
+    idx = spiral_settings_item_at_rank(&st, 1);
+    assert(strcmp(st.items[idx].section, "Widget: Clock") == 0);
+    assert(strcmp(st.items[idx].key, "accent") == 0);
+
+    /* Non-matching search hides all outer tiles, keeping only center Search hub */
+    spiral_settings_set_search(&st, &cfg, "zzzz_no_such_setting_xyz");
+    assert(st.match_count == 0);
+    assert(st.cell_count == 1);
+
+    /* Clearing search restores Theme view (hub + 14 theme items + Back = 16) */
+    spiral_settings_clear_search(&st, &cfg);
+    assert(st.view == SVIEW_THEME);
+    assert(st.cell_count == 16);
+
+    /* Cycle cell_shape through all shapes */
+    assert(spiral_cell_shape_from_str("hex") == CELL_SHAPE_HEXAGON);
+    assert(spiral_cell_shape_from_str("oct") == CELL_SHAPE_OCTAGON);
+    spiral_settings_set_search(&st, &cfg, "cell_shape");
+    assert(st.match_count == 1);
+    assert(cfg.theme.cell_shape == CELL_SHAPE_ROUNDED);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.theme.cell_shape == CELL_SHAPE_SQUARE);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.theme.cell_shape == CELL_SHAPE_SQUIRCLE);
+
+    /* Step opacity, blur, and cell_shrink */
+    spiral_settings_set_search(&st, &cfg, "opacity");
+    assert(st.match_count == 1);
+    spiral_settings_step_rank(&st, &cfg, 1, -1);
+    assert(cfg.theme.opacity > 0.76 && cfg.theme.opacity < 0.78);
+    spiral_settings_set_search(&st, &cfg, "blur");
+    assert(st.match_count == 1);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.theme.blur == 18);
+    spiral_settings_set_search(&st, &cfg, "cell_shrink");
+    assert(st.match_count == 1);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.cell_shrink > 0.049 && cfg.cell_shrink < 0.051);
+    spiral_settings_set_search(&st, &cfg, "cell_gap");
+    assert(st.match_count == 1);
+    assert(cfg.cell_gap == -1);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.cell_gap == 0);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.cell_gap == 2);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    st.edit_buf[0] = '\0'; st.edit_len = 0;
+    spiral_settings_edit_append(&st, "auto");
+    spiral_settings_commit_edit(&st, &cfg);
+    assert(cfg.cell_gap == -1);
+
+    /* Step cell_size through fixed presets and auto-save */
+    spiral_settings_set_search(&st, &cfg, "cell_size");
+    assert(st.match_count == 1);
+    unsigned chg = spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert((chg & SETTINGS_CHG_CONFIG) != 0);
+    assert((chg & SETTINGS_CHG_SAVED) != 0);
+    assert(cfg.cell_size == 96);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.cell_size == 128);
+    spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert(cfg.cell_size == 160);
+    spiral_settings_compute_layout(&st, &cfg, 1280, 800);
+    assert(st.layout.cell_size == 160);
+
+    /* Edit cell_size via center editor: "auto" -> 0, "180" -> 180 */
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(st.editing);
+    st.edit_buf[0] = '\0'; st.edit_len = 0;
+    spiral_settings_edit_append(&st, "auto");
+    chg = spiral_settings_commit_edit(&st, &cfg);
+    assert((chg & SETTINGS_CHG_CONFIG) != 0);
+    assert(cfg.cell_size == 0);
+
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    st.edit_buf[0] = '\0'; st.edit_len = 0;
+    spiral_settings_edit_append(&st, "180");
+    spiral_settings_commit_edit(&st, &cfg);
+    assert(cfg.cell_size == 180);
+
+    /* Step max_cells from 9 -> 25 */
+    spiral_settings_set_search(&st, &cfg, "max_cells");
+    assert(st.match_count == 1);
+    chg = spiral_settings_step_rank(&st, &cfg, 1, +1);
+    assert((chg & SETTINGS_CHG_CONFIG) != 0);
+    assert(cfg.max_cells == 25);
+
+    /* Validate and edit color */
+    spiral_settings_set_search(&st, &cfg, "theme bg");
+    assert(st.match_count == 1);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(st.editing);
+    st.edit_buf[0] = '\0'; st.edit_len = 0;
+    spiral_settings_edit_append(&st, "not-a-color");
+    chg = spiral_settings_commit_edit(&st, &cfg);
+    assert(chg == SETTINGS_CHG_NONE);
+    assert(st.status_is_error);
+    assert(st.editing);
+
+    st.edit_buf[0] = '\0'; st.edit_len = 0;
+    spiral_settings_edit_append(&st, "223344");
+    chg = spiral_settings_commit_edit(&st, &cfg);
+    assert((chg & SETTINGS_CHG_CONFIG) != 0);
+    assert(strcmp(cfg.theme.bg_hex, "#223344") == 0);
+
+    /* Secret masking */
+    spiral_settings_set_search(&st, &cfg, "api_key");
+    assert(st.match_count == 1);
+    idx = spiral_settings_item_at_rank(&st, 1);
+    snprintf(cfg.llm.api_key, sizeof(cfg.llm.api_key), "sk-123456");
+    char masked[64];
+    spiral_settings_format_value(&st.items[idx], &cfg, true, masked, sizeof(masked));
+    assert(strstr(masked, "sk-123456") == NULL);
+
+    /* Learner sync preserves stats across custom widget add/remove */
+    struct spiral_learner l;
+    spiral_learner_init(&l, &cfg);
+    spiral_learner_record_click(&l, 0, time(NULL));
+    assert(spiral_config_add_custom_widget(&cfg, NULL, 0));
+    spiral_learner_sync_widgets(&l, &cfg);
+    assert(l.count == cfg.widget_count);
+    assert(l.stats[0].clicks == 1);
+
+    unlink(tmp);
+    printf("PASS: test_settings_search_and_editing\n");
+}
+
+static void test_design_system_essential_apps(void) {
+    char notes_path[] = "/tmp/spiral_test_notes.txt";
+    char bm_path[] = "/tmp/spiral_test_bookmarks.txt";
+    char weather_path[] = "/tmp/spiral_test_weather.txt";
+    char cfg_path[] = "/tmp/spiral_test_apps.conf";
+    char dir_path[] = "/tmp/spiral_test_files_dir";
+    char sub_path[] = "/tmp/spiral_test_files_dir/alpha_dir";
+    char file_a[] = "/tmp/spiral_test_files_dir/notes.md";
+    char file_b[] = "/tmp/spiral_test_files_dir/todo.txt";
+    unlink(notes_path);
+    unlink(bm_path);
+    unlink(weather_path);
+    unlink(cfg_path);
+    unlink(file_a);
+    unlink(file_b);
+    rmdir(sub_path);
+    rmdir(dir_path);
+
+    assert(mkdir(dir_path, 0755) == 0);
+    assert(mkdir(sub_path, 0755) == 0);
+    FILE *fa = fopen(file_a, "w"); assert(fa); fputs("hi\n", fa); fclose(fa);
+    FILE *fb = fopen(file_b, "w"); assert(fb); fputs("todo\n", fb); fclose(fb);
+
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    snprintf(cfg.notes_path, sizeof(cfg.notes_path), "%s", notes_path);
+    snprintf(cfg.bookmarks_path, sizeof(cfg.bookmarks_path), "%s", bm_path);
+    snprintf(cfg.weather_cache_path, sizeof(cfg.weather_cache_path), "%s", weather_path);
+    snprintf(cfg.config_path, sizeof(cfg.config_path), "%s", cfg_path);
+
+    struct spiral_widget_store store;
+    spiral_widgets_init(&store);
+    spiral_widgets_refresh(&store, &cfg, NULL, 0);
+
+    struct spiral_app_state app = {0};
+    struct spiral_screen_spec screen;
+
+    /* 9-cell essential apps */
+    spiral_apps_open(&app, SPIRAL_APP_CLOCK, &cfg, &store);
+    assert(app.cell_count == 9);
+    spiral_apps_activate_rank(&app, &cfg, &store, 2); /* Start stopwatch */
+    assert(app.sw_running);
+    spiral_apps_activate_rank(&app, &cfg, &store, 3); /* Reset stopwatch */
+    assert(!app.sw_running && app.sw_elapsed == 0.0);
+    spiral_apps_build_screen(&app, &screen);
+    assert(screen.tile_count == 9);
+
+    spiral_apps_open(&app, SPIRAL_APP_SYSTEM, &cfg, &store);
+    assert(app.cell_count == 9);
+    spiral_apps_open(&app, SPIRAL_APP_MEDIA, &cfg, &store);
+    assert(app.cell_count == 9);
+    struct spiral_app_result mres = spiral_apps_activate_rank(&app, &cfg, &store, 1);
+    assert((mres.flags & APP_RES_EXEC) != 0 && strstr(mres.exec_cmd, "playerctl") != NULL);
+    spiral_apps_open(&app, SPIRAL_APP_NETWORK, &cfg, &store);
+    assert(app.cell_count == 9);
+    spiral_apps_open(&app, SPIRAL_APP_WEATHER, &cfg, &store);
+    assert(app.cell_count == 9);
+    spiral_apps_activate_rank(&app, &cfg, &store, 2); /* Toggle auto-fetch */
+    assert(cfg.weather_fetch == true);
+
+    /* Notes: add, search hiding mismatches, toggle done, delete */
+    spiral_apps_open(&app, SPIRAL_APP_NOTES, &cfg, &store);
+    spiral_apps_activate_rank(&app, &cfg, &store, 1); /* Add Note */
+    assert(app.input_mode == AINPUT_ADD_NOTE);
+    spiral_apps_input_append(&app, &cfg, &store, "Ship design system");
+    spiral_apps_commit_input(&app, &cfg, &store);
+    spiral_apps_activate_rank(&app, &cfg, &store, 1);
+    spiral_apps_input_append(&app, &cfg, &store, "Buy coffee");
+    spiral_apps_commit_input(&app, &cfg, &store);
+    assert(app.line_count == 2);
+
+    spiral_apps_begin_search(&app);
+    spiral_apps_input_append(&app, &cfg, &store, "coffee");
+    assert(app.match_count == 1);
+    assert(app.cell_count == 2); /* center hub + single match only */
+    assert(app.selected_rank == 1);
+    spiral_apps_clear_search(&app, &cfg, &store);
+    assert(app.line_count == 2);
+
+    spiral_apps_secondary_rank(&app, &cfg, &store, 2, false); /* Toggle done */
+    assert(strncmp(app.lines[0], "[x] ", 4) == 0);
+    spiral_apps_secondary_rank(&app, &cfg, &store, 2, true); /* Delete */
+    assert(app.line_count == 1);
+
+    /* Web / Bookmarks: add, open quoted URL, delete */
+    spiral_apps_open(&app, SPIRAL_APP_WEB, &cfg, &store);
+    spiral_apps_activate_rank(&app, &cfg, &store, 2); /* Add bookmark */
+    spiral_apps_input_append(&app, &cfg, &store, "https://example.com");
+    spiral_apps_commit_input(&app, &cfg, &store);
+    assert(app.line_count == 1);
+    struct spiral_app_result bres = spiral_apps_activate_rank(&app, &cfg, &store, 3);
+    assert((bres.flags & APP_RES_EXEC) != 0 && strstr(bres.exec_cmd, "'https://example.com'") != NULL);
+    spiral_apps_secondary_rank(&app, &cfg, &store, 3, true);
+    assert(app.line_count == 0);
+
+    /* Files: sorted folders first, search hides mismatches, enter & back */
+    spiral_apps_open(&app, SPIRAL_APP_FILES, &cfg, &store);
+    snprintf(app.files_home, sizeof(app.files_home), "%s", dir_path);
+    snprintf(app.files_cwd, sizeof(app.files_cwd), "%s", dir_path);
+    spiral_apps_refresh(&app, &cfg, &store);
+    assert(app.file_count == 3);
+    assert(app.files[0].is_dir && strcmp(app.files[0].name, "alpha_dir") == 0);
+    spiral_apps_begin_search(&app);
+    spiral_apps_input_append(&app, &cfg, &store, "todo");
+    assert(app.match_count == 1 && app.cell_count == 2);
+    spiral_apps_clear_search(&app, &cfg, &store);
+    spiral_apps_activate_rank(&app, &cfg, &store, 3); /* Enter alpha_dir */
+    assert(strcmp(app.files_cwd, sub_path) == 0);
+    struct spiral_app_result fres = spiral_apps_back(&app, &cfg, &store);
+    assert((fres.flags & APP_RES_CLOSE) == 0 && strcmp(app.files_cwd, dir_path) == 0);
+    fres = spiral_apps_back(&app, &cfg, &store);
+    assert((fres.flags & APP_RES_CLOSE) != 0);
+
+    /* Shell escaping */
+    char q[64];
+    spiral_shell_quote("a'b c", q, sizeof(q));
+    assert(strcmp(q, "'a'\\''b c'") == 0);
+
+    /* Media thumbnails & readable text preview in Files */
+    char bin_file[] = "/tmp/spiral_test_files_dir/data.bin";
+    char img_file[] = "/tmp/spiral_test_files_dir/photo.png";
+    char vid_file[] = "/tmp/spiral_test_files_dir/clip.mp4";
+    FILE *fbin = fopen(bin_file, "wb"); assert(fbin);
+    const unsigned char nul_bytes[4] = { 0x89, 0x00, 0x01, 0x02 };
+    fwrite(nul_bytes, 1, sizeof(nul_bytes), fbin); fclose(fbin);
+    FILE *fimg = fopen(img_file, "w"); assert(fimg); fputs("png\n", fimg); fclose(fimg);
+    FILE *fvid = fopen(vid_file, "w"); assert(fvid); fputs("mp4\n", fvid); fclose(fvid);
+    assert(spiral_is_image_file("photo.png") && !spiral_is_image_file("todo.txt"));
+    assert(spiral_is_video_file("clip.mp4") && !spiral_is_video_file("photo.png"));
+    char prev[192];
+    assert(spiral_read_text_preview(file_b, prev, sizeof(prev)) && strcmp(prev, "todo") == 0);
+    assert(!spiral_read_text_preview(bin_file, prev, sizeof(prev)));
+
+    spiral_apps_refresh(&app, &cfg, &store);
+    bool got_img_thumb = false, got_vid_thumb = false, got_txt_prev = false, bin_clean = true;
+    for (int r = 0; r < app.cell_count; r++) {
+        if (strcmp(app.cells[r].spec.title, "photo.png") == 0) {
+            got_img_thumb = (app.cells[r].spec.thumb_path[0] != '\0');
+        } else if (strcmp(app.cells[r].spec.title, "clip.mp4") == 0) {
+            got_vid_thumb = (app.cells[r].spec.thumb_path[0] != '\0');
+        } else if (strcmp(app.cells[r].spec.title, "todo.txt") == 0) {
+            got_txt_prev = (strcmp(app.cells[r].spec.preview_text, "todo") == 0);
+        } else if (strcmp(app.cells[r].spec.title, "data.bin") == 0) {
+            bin_clean = (app.cells[r].spec.preview_text[0] == '\0' && app.cells[r].spec.thumb_path[0] == '\0');
+        }
+    }
+    assert(got_img_thumb && got_vid_thumb && got_txt_prev && bin_clean);
+    unlink(bin_file); unlink(img_file); unlink(vid_file);
+
+    /* Wallpaper picker hides non-images, picks image & clears cleanly */
+    char wall_img[] = "/tmp/spiral_test_files_dir/hero.png";
+    FILE *fi = fopen(wall_img, "w"); assert(fi); fputs("png\n", fi); fclose(fi);
+    struct spiral_settings wst;
+    spiral_settings_init(&wst, &cfg);
+    spiral_settings_set_search(&wst, &cfg, "pick image");
+    assert(wst.match_count == 1);
+    assert((spiral_settings_activate_rank(&wst, &cfg, 1) & SETTINGS_CHG_PICK_WALLPAPER) != 0);
+
+    spiral_apps_open_wallpaper_picker(&app, &cfg, &store);
+    snprintf(app.files_home, sizeof(app.files_home), "%s", dir_path);
+    snprintf(app.files_cwd, sizeof(app.files_cwd), "%s", dir_path);
+    spiral_apps_refresh(&app, &cfg, &store);
+    assert(app.files_pick_wallpaper);
+    int img_rank = -1;
+    bool saw_txt = false;
+    for (int r = 0; r < app.cell_count; r++) {
+        if (strcmp(app.cells[r].spec.title, "todo.txt") == 0) saw_txt = true;
+        if (strcmp(app.cells[r].spec.title, "hero.png") == 0) img_rank = r;
+    }
+    assert(!saw_txt && img_rank > 0);
+    struct spiral_app_result wres = spiral_apps_activate_rank(&app, &cfg, &store, img_rank);
+    assert((wres.flags & APP_RES_CONFIG_CHANGED) != 0 && (wres.flags & APP_RES_CLOSE) != 0);
+    assert(strcmp(cfg.theme.wallpaper_path, wall_img) == 0);
+
+    /* Clear tile appears when wallpaper is set */
+    spiral_apps_open_wallpaper_picker(&app, &cfg, &store);
+    int clear_rank = -1;
+    for (int r = 0; r < app.cell_count; r++) {
+        if (strcmp(app.cells[r].spec.title, "Clear") == 0) clear_rank = r;
+    }
+    assert(clear_rank > 0);
+    wres = spiral_apps_activate_rank(&app, &cfg, &store, clear_rank);
+    assert((wres.flags & APP_RES_CONFIG_CHANGED) != 0 && (wres.flags & APP_RES_CLOSE) != 0);
+    assert(cfg.theme.wallpaper_path[0] == '\0');
+    unlink(wall_img);
+
+    /* Apps launcher lookup + icon resolution */
+    assert(spiral_app_kind_from_name("apps") == SPIRAL_APP_LAUNCHER);
+    assert(spiral_app_kind_from_name("bookmarks") == SPIRAL_APP_WEB);
+    char test_ico[] = "/tmp/spiral_test_app_icon.png";
+    FILE *fico = fopen(test_ico, "w"); assert(fico); fputs("png\n", fico); fclose(fico);
+    char resolved[SPIRAL_STR_LONG];
+    assert(spiral_resolve_app_icon(test_ico, resolved, sizeof(resolved)));
+    assert(strcmp(resolved, test_ico) == 0);
+    assert(!spiral_resolve_app_icon("/tmp/spiral_no_such_icon_xyz.png", resolved, sizeof(resolved)));
+    unlink(test_ico);
+    spiral_apps_open(&app, SPIRAL_APP_LAUNCHER, &cfg, &store);
+    assert(app.cell_count >= 2); /* Hub + Home (+ installed apps) */
+
+    unlink(notes_path);
+    unlink(bm_path);
+    unlink(weather_path);
+    unlink(cfg_path);
+    unlink(file_a);
+    unlink(file_b);
+    rmdir(sub_path);
+    rmdir(dir_path);
+    printf("PASS: test_design_system_essential_apps\n");
+}
+
+static void test_universal_search(void) {
+    char notes_path[] = "/tmp/spiral_test_usearch_notes.txt";
+    char bm_path[] = "/tmp/spiral_test_usearch_bm.txt";
+    FILE *fn = fopen(notes_path, "w"); assert(fn);
+    fputs("[ ] Ship spiral universal search\n[x] Drink tea\n", fn); fclose(fn);
+    FILE *fb = fopen(bm_path, "w"); assert(fb);
+    fputs("https://spiral.example/docs\n", fb); fclose(fb);
+
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    snprintf(cfg.notes_path, sizeof(cfg.notes_path), "%s", notes_path);
+    snprintf(cfg.bookmarks_path, sizeof(cfg.bookmarks_path), "%s", bm_path);
+
+    struct spiral_settings st;
+    spiral_settings_init(&st, &cfg);
+
+    struct spiral_universal_search us;
+    spiral_search_init(&us);
+    spiral_search_open(&us, &cfg, &st);
+    assert(us.active && us.typing);
+    assert(us.cell_count == 9); /* center Search hub + top 8 widgets */
+    assert(us.cells[0].kind == USEARCH_HUB);
+    assert(us.selected_rank == 1); /* highlight jumps to top match */
+
+    /* Multi-token match finds settings, notes, bookmarks, and hides mismatches */
+    spiral_search_set_query(&us, &cfg, &st, "theme blur");
+    assert(us.total_matches == 1);
+    assert(us.cell_count == 2);
+    assert(us.selected_rank == 1);
+    assert(us.cells[1].kind == USEARCH_SETTING);
+    assert(strcmp(us.cells[1].target, "blur") == 0);
+
+    spiral_search_set_query(&us, &cfg, &st, "universal search");
+    assert(us.total_matches >= 1);
+    bool found_note = false;
+    for (int i = 1; i < us.cell_count; i++) {
+        if (us.cells[i].kind == USEARCH_NOTE) found_note = true;
+    }
+    assert(found_note);
+
+    spiral_search_set_query(&us, &cfg, &st, "spiral.example");
+    assert(us.total_matches == 1);
+    assert(us.cells[1].kind == USEARCH_BOOKMARK);
+
+    /* Zero-match search hides all outer tiles completely */
+    spiral_search_set_query(&us, &cfg, &st, "zzzz_no_such_universal_item_xyz");
+    assert(us.total_matches == 0);
+    assert(us.cell_count == 1);
+    assert(us.selected_rank == 0);
+
+    /* Screen spec enables wrapped center input while typing */
+    struct spiral_screen_spec screen;
+    spiral_search_build_screen(&us, &screen);
+    assert(screen.has_center_input);
+    assert(screen.selected_rank == 0);
+    assert(screen.tile_count == 1);
+    assert(strcmp(screen.center_input.heading, "Search") == 0);
+
+    spiral_search_close(&us);
+    assert(!us.active && us.cell_count == 0);
+    unlink(notes_path);
+    unlink(bm_path);
+    printf("PASS: test_universal_search\n");
+}
+
+static void test_auto_add_apps(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    assert(cfg.auto_add_apps == true);
+    assert(cfg.auto_add_min_uses == 3);
+    cfg.auto_add_min_uses = 3;
+
+    struct spiral_learner l;
+    spiral_learner_init(&l, &cfg);
+    struct spiral_widget_store store;
+    spiral_widgets_init(&store);
+
+    struct spiral_desktop_entry desktops[4];
+    memset(desktops, 0, sizeof(desktops));
+
+    snprintf(desktops[0].desktop_id, sizeof(desktops[0].desktop_id), "spotify");
+    snprintf(desktops[0].wm_class, sizeof(desktops[0].wm_class), "Spotify");
+    snprintf(desktops[0].name, sizeof(desktops[0].name), "Spotify");
+    snprintf(desktops[0].icon, sizeof(desktops[0].icon), "spotify");
+    snprintf(desktops[0].exec, sizeof(desktops[0].exec), "spotify");
+
+    snprintf(desktops[1].desktop_id, sizeof(desktops[1].desktop_id), "org.gnome.Nautilus");
+    snprintf(desktops[1].name, sizeof(desktops[1].name), "Files");
+    snprintf(desktops[1].icon, sizeof(desktops[1].icon), "org.gnome.Nautilus");
+    snprintf(desktops[1].exec, sizeof(desktops[1].exec), "nautilus");
+
+    snprintf(desktops[2].desktop_id, sizeof(desktops[2].desktop_id), "discord");
+    snprintf(desktops[2].wm_class, sizeof(desktops[2].wm_class), "discord");
+    snprintf(desktops[2].name, sizeof(desktops[2].name), "Discord");
+    snprintf(desktops[2].icon, sizeof(desktops[2].icon), "discord");
+    snprintf(desktops[2].exec, sizeof(desktops[2].exec), "discord");
+
+    snprintf(desktops[3].desktop_id, sizeof(desktops[3].desktop_id), "code");
+    snprintf(desktops[3].wm_class, sizeof(desktops[3].wm_class), "Code");
+    snprintf(desktops[3].name, sizeof(desktops[3].name), "VS Code");
+    snprintf(desktops[3].icon, sizeof(desktops[3].icon), "vscode");
+    snprintf(desktops[3].exec, sizeof(desktops[3].exec), "code");
+
+    time_t now = 1766200000;
+    /* Built-in duplicate ("Files") must never be auto-added */
+    spiral_learner_record_search_select(&l, "files", "app", "nautilus", "Files", -1, now);
+    spiral_learner_record_search_select(&l, "files", "app", "nautilus", "Files", -1, now + 1);
+    spiral_learner_record_search_select(&l, "files", "app", "nautilus", "Files", -1, now + 2);
+
+    /* Below threshold: Discord opened only twice */
+    spiral_learner_record_search_select(&l, "disc", "app", "discord", "Discord", -1, now);
+    spiral_learner_record_search_select(&l, "disc", "app", "discord", "Discord", -1, now + 1);
+
+    /* Qualifies by opens/switches: Spotify (2 launches + 1 focus switch = 3) */
+    spiral_learner_record_search_select(&l, "spot", "app", "spotify", "Spotify", -1, now);
+    spiral_learner_record_search_select(&l, "spot", "app", "spotify", "Spotify", -1, now + 5);
+    spiral_learner_record_focus(&l, -1, "Spotify", "Spotify", now + 10);
+
+    /* Qualifies by dwell alone: VS Code (1 switch, 240s >= 3*60s) */
+    spiral_learner_record_focus(&l, -1, "Code", "main.c - VS Code", now + 20);
+    spiral_learner_record_app_dwell(&l, -1, "Code", "main.c - VS Code", 240.0, now + 260);
+
+    int added = spiral_learner_auto_add_apps(&l, &cfg, desktops, 4, now + 300);
+    assert(added == 2);
+    assert(cfg.widget_count == 14);
+    assert(l.count == 14);
+
+    int spotify_idx = -1, code_idx = -1;
+    for (size_t i = 0; i < cfg.widget_count; i++) {
+        assert(strcmp(cfg.widgets[i].id, "auto_org_gnome_nautilus") != 0);
+        assert(strcmp(cfg.widgets[i].id, "auto_discord") != 0);
+        if (strcmp(cfg.widgets[i].id, "auto_spotify") == 0) spotify_idx = (int)i;
+        if (strcmp(cfg.widgets[i].id, "auto_code") == 0) code_idx = (int)i;
+    }
+    assert(spotify_idx >= 0 && code_idx >= 0);
+    assert(cfg.widgets[spotify_idx].auto_added == true);
+    assert(strcmp(cfg.widgets[spotify_idx].title, "Spotify") == 0);
+    assert(strcmp(cfg.widgets[spotify_idx].icon_name, "spotify") == 0);
+    assert(strcmp(cfg.widgets[spotify_idx].app_cmd, "spotify") == 0);
+    assert(strcmp(cfg.widgets[spotify_idx].app_id, "Spotify") == 0);
+    assert(l.stats[spotify_idx].clicks == 3);
+    assert(l.stats[code_idx].total_dwell_sec >= 240.0);
+
+    /* Re-running is idempotent */
+    assert(spiral_learner_auto_add_apps(&l, &cfg, desktops, 4, now + 310) == 0);
+
+    /* Config roundtrip preserves auto_add settings, icon_name, and auto_added flag */
+    const char *cfg_path = "/tmp/spiral_test_autoadd.conf";
+    const char *db_path = "/tmp/spiral_test_autoadd.db";
+    unlink(cfg_path);
+    unlink(db_path);
+    cfg.auto_add_min_uses = 2;
+    assert(spiral_config_save(&cfg, cfg_path));
+
+    struct spiral_config cfg2;
+    spiral_config_init_defaults(&cfg2);
+    assert(spiral_config_load(&cfg2, cfg_path));
+    assert(cfg2.auto_add_apps == true);
+    assert(cfg2.auto_add_min_uses == 2);
+    assert(cfg2.widget_count == 14);
+    assert(cfg2.widgets[spotify_idx].auto_added == true);
+    assert(strcmp(cfg2.widgets[spotify_idx].icon_name, "spotify") == 0);
+
+    /* Removing an auto-added widget and ignoring it persists in SQLite3 */
+    assert(spiral_config_remove_widget(&cfg2, (size_t)spotify_idx));
+    spiral_learner_ignore_auto(&l, "auto_spotify");
+    spiral_learner_sync_widgets(&l, &cfg2);
+    assert(spiral_learner_save(&l, db_path));
+
+    struct spiral_learner l2;
+    spiral_learner_init(&l2, &cfg2);
+    assert(spiral_learner_load(&l2, db_path));
+    assert(spiral_learner_is_auto_ignored(&l2, "auto_spotify"));
+
+    /* Ignored Spotify stays out; Discord now qualifies at min_uses = 2 */
+    int added2 = spiral_learner_auto_add_apps(&l2, &cfg2, desktops, 4, now + 400);
+    assert(added2 == 1);
+    bool found_discord = false, found_spotify = false;
+    for (size_t i = 0; i < cfg2.widget_count; i++) {
+        if (strcmp(cfg2.widgets[i].id, "auto_discord") == 0) found_discord = true;
+        if (strcmp(cfg2.widgets[i].id, "auto_spotify") == 0) found_spotify = true;
+    }
+    assert(found_discord && !found_spotify);
+
+    /* Ranking works cleanly with auto-added apps */
+    spiral_learner_rank(&l2, &cfg2, &store, now + 410);
+    assert(l2.ranked_count == 14);
+
+    unlink(cfg_path);
+    unlink(db_path);
+    unlink("/tmp/spiral_test_autoadd.db-wal");
+    unlink("/tmp/spiral_test_autoadd.db-shm");
+    printf("PASS: test_auto_add_apps\n");
+}
+
+int main(void) {
+    test_max_cells();
+    test_layout_hit_test();
+    test_centered_spiral();
+    test_sparse_spiral();
+    test_fixed_cell_size();
+    test_learner_ranking_and_persistence();
+    test_config_roundtrip_and_widgets();
+    test_settings_search_and_editing();
+    test_design_system_essential_apps();
+    test_universal_search();
+    test_auto_add_apps();
+    printf("\nAll Spiral unit tests passed!\n");
+    return 0;
+}
