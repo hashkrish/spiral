@@ -7,12 +7,28 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
 
+pkg_check_modules(WLR REQUIRED wlroots-0.20)
+pkg_check_modules(WAYLAND_SERVER REQUIRED wayland-server)
+pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
 pkg_check_modules(CAIRO REQUIRED cairo)
 pkg_check_modules(PANGOCAIRO REQUIRED pangocairo)
 pkg_check_modules(CURL REQUIRED libcurl)
 pkg_check_modules(JSONC REQUIRED json-c)
 pkg_check_modules(SQLITE3 REQUIRED sqlite3)
+pkg_check_modules(PIXMAN REQUIRED pixman-1)
 pkg_check_modules(GDK_PIXBUF gdk-pixbuf-2.0)
+
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+pkg_get_variable(WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+set(XDG_SHELL_XML "${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml")
+set(XDG_SHELL_PROTOCOL_H "${CMAKE_CURRENT_BINARY_DIR}/xdg-shell-protocol.h")
+
+add_custom_command(
+    OUTPUT "${XDG_SHELL_PROTOCOL_H}"
+    COMMAND ${WAYLAND_SCANNER} server-header "${XDG_SHELL_XML}" "${XDG_SHELL_PROTOCOL_H}"
+    DEPENDS "${XDG_SHELL_XML}"
+    COMMENT "Generating xdg-shell-protocol.h"
+)
 
 add_library(spiral_core STATIC
     src/spiral_layout.c
@@ -71,3 +87,45 @@ endif()
 target_compile_options(spiral_ui PRIVATE
     -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE
 )
+
+add_executable(spiral
+    src/main.c
+    src/spiral_render.c
+    src/spiral_compositor.c
+    "${XDG_SHELL_PROTOCOL_H}"
+)
+
+target_include_directories(spiral PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_BINARY_DIR}
+    ${WLR_INCLUDE_DIRS}
+    ${WAYLAND_SERVER_INCLUDE_DIRS}
+    ${XKBCOMMON_INCLUDE_DIRS}
+    ${CAIRO_INCLUDE_DIRS}
+    ${PANGOCAIRO_INCLUDE_DIRS}
+    ${PIXMAN_INCLUDE_DIRS}
+)
+
+target_compile_definitions(spiral PRIVATE
+    WLR_USE_UNSTABLE
+    _POSIX_C_SOURCE=200809L
+)
+
+target_compile_options(spiral PRIVATE
+    -Wall -Wextra -Wno-unused-parameter
+)
+
+target_link_libraries(spiral PRIVATE
+    spiral_ui
+    spiral_core
+    ${WLR_LIBRARIES}
+    ${WAYLAND_SERVER_LIBRARIES}
+    ${XKBCOMMON_LIBRARIES}
+    ${CAIRO_LIBRARIES}
+    ${PANGOCAIRO_LIBRARIES}
+    ${PIXMAN_LIBRARIES}
+    Threads::Threads
+    m
+)
+
+install(TARGETS spiral RUNTIME DESTINATION bin)

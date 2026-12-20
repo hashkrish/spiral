@@ -1,0 +1,163 @@
+#ifndef SPIRAL_COMPOSITOR_H
+#define SPIRAL_COMPOSITOR_H
+
+#include "spiral_apps.h"
+#include "spiral_config.h"
+#include "spiral_layout.h"
+#include "spiral_learner.h"
+#include "spiral_llm.h"
+#include "spiral_search.h"
+#include "spiral_settings.h"
+#include "spiral_widgets.h"
+#include <stdbool.h>
+#include <time.h>
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
+
+struct spiral_server;
+
+struct spiral_output {
+    struct wl_list link;
+    struct spiral_server *server;
+    struct wlr_output *wlr_output;
+    struct wlr_scene_output *scene_output;
+    struct wl_listener frame;
+    struct wl_listener request_state;
+    struct wl_listener destroy;
+    int width;
+    int height;
+};
+
+struct spiral_toplevel {
+    struct wl_list link;
+    struct spiral_server *server;
+    struct wlr_xdg_toplevel *xdg_toplevel;
+    struct wlr_scene_tree *scene_tree;
+    struct wl_listener map;
+    struct wl_listener unmap;
+    struct wl_listener commit;
+    struct wl_listener destroy;
+    struct wl_listener request_fullscreen;
+    struct wl_listener set_title;
+    struct wl_listener set_app_id;
+    int widget_idx; /* -1 if unknown */
+    bool mapped;
+    time_t focus_start;
+};
+
+struct spiral_keyboard {
+    struct wl_list link;
+    struct spiral_server *server;
+    struct wlr_keyboard *wlr_keyboard;
+    struct wl_listener modifiers;
+    struct wl_listener key;
+    struct wl_listener destroy;
+};
+
+struct spiral_server {
+    struct wl_display *wl_display;
+    struct wl_event_loop *event_loop;
+    struct wlr_backend *backend;
+    struct wlr_renderer *renderer;
+    struct wlr_allocator *allocator;
+    struct wlr_scene *scene;
+    struct wlr_scene_output_layout *scene_layout;
+
+    struct wlr_scene_tree *app_tree;
+    struct wlr_scene_tree *overlay_tree;
+    struct wlr_scene_buffer *home_buffer_node;
+    struct wlr_scene_buffer *settings_buffer_node;
+    struct wlr_scene_buffer *app_buffer_node;
+
+    struct wlr_xdg_shell *xdg_shell;
+    struct wlr_xdg_decoration_manager_v1 *deco_mgr;
+    struct wl_listener new_xdg_toplevel;
+    struct wl_listener new_xdg_popup;
+    struct wl_listener new_decoration;
+
+    struct wlr_cursor *cursor;
+    struct wlr_xcursor_manager *cursor_mgr;
+    struct wl_listener cursor_motion;
+    struct wl_listener cursor_motion_absolute;
+    struct wl_listener cursor_button;
+    struct wl_listener cursor_axis;
+    struct wl_listener cursor_frame;
+
+    struct wlr_seat *seat;
+    struct wl_listener new_input;
+    struct wl_listener request_cursor;
+    struct wl_listener request_set_selection;
+    struct wl_list keyboards;
+
+    struct wlr_output_layout *output_layout;
+    struct wl_list outputs;
+    struct wl_listener new_output;
+
+    struct wl_list toplevels;
+    struct spiral_toplevel *focused;
+
+    struct wl_event_source *refresh_timer;
+    struct wl_event_source *save_timer;
+
+    /* Spiral state */
+    struct spiral_config cfg;
+    struct spiral_layout layout;
+    struct spiral_widget_store widgets;
+    struct spiral_learner learner;
+    struct spiral_llm_client llm;
+    struct spiral_settings settings;
+    struct spiral_app_state app;
+    struct spiral_universal_search search;
+
+    bool home_visible;
+    bool home_dirty;
+    bool settings_visible;
+    bool settings_dirty;
+    bool app_visible;
+    bool app_dirty;
+    bool app_return_to_settings;
+    int selected_rank;
+    bool pointer_on_cell;
+    bool active_is_keyboard;
+    bool pending_g;
+    int last_launched_widget;
+    time_t last_launch_time;
+    time_t last_llm_sync;
+    time_t last_auto_add_scan;
+    bool auto_add_dirty;
+    time_t last_input_ts;
+    time_t idle_since;
+    bool is_idle;
+
+    bool prompt_active;
+    char prompt_buf[SPIRAL_STR_MED];
+    size_t prompt_len;
+
+    const char *startup_cmd;
+    char socket_name[64];
+    bool quit_requested;
+};
+
+int spiral_server_init(struct spiral_server *server,
+                       const char *config_path,
+                       int max_cells_override,
+                       const char *startup_cmd,
+                       bool open_settings,
+                       const char *initial_app);
+int spiral_server_run(struct spiral_server *server);
+void spiral_server_destroy(struct spiral_server *server);
+
+#endif /* SPIRAL_COMPOSITOR_H */

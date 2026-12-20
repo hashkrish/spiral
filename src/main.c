@@ -1,0 +1,93 @@
+#include "spiral_compositor.h"
+
+#include <getopt.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void print_usage(const char *prog) {
+    printf("Spiral — Archimedean-spiral Wayland window manager with hybrid AI learning\n\n"
+           "Usage: %s [options]\n\n"
+           "Options:\n"
+           "  -m, --max-cells <N>    Max visible cells on Home spiral (1–81; presets 9, 25, 49, 81)\n"
+           "  -c, --config <path>    Path to spiral.conf\n"
+           "  -s, --startup <cmd>    Run command once compositor starts\n"
+           "      --settings         Open directly into the Settings app\n"
+           "  -a, --app <name>       Open essential app (clock, system, notes, media,\n"
+           "                         network, files, apps, weather, web, settings)\n"
+           "  -h, --help             Show this help\n\n"
+           "Controls:\n"
+           "  Arrows / h j k l       Move spatially (gg/G first/last, 0/^/$ row edge)\n"
+           "  Ctrl+n/p / Tab         Next/previous cell along the spiral\n"
+           "  Home / Esc             Return to the center (Esc cancels input)\n"
+           "  Click / Enter / Space  Open or focus widget's application\n"
+           "  Right click / P        Pin or unpin a widget\n"
+           "  Middle click / D       Demote or restore a widget\n"
+           "  + / -  or  [ / ]       Increase/decrease max visible cells\n"
+           "  /                      Universal search (widgets, apps, settings, notes, files)\n"
+           "  ?                      AI prompt (wrapped inside center cell)\n"
+           "  , / Ctrl+,             Open Settings app (/ searches & hides mismatches)\n"
+           "  Shift+L                Trigger async local LLM sync\n"
+           "  1..9                   Quick-launch by spiral rank (keycaps opt-in)\n"
+           "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
+           "  Alt+Tab                Cycle open applications\n"
+           "  Alt+C / Super+C        Close active application\n"
+           "  Alt+Shift+Q            Quit Spiral\n",
+           prog);
+}
+
+int main(int argc, char **argv) {
+    const char *config_path = NULL;
+    const char *startup_cmd = NULL;
+    const char *initial_app = NULL;
+    int max_cells_override = 0;
+    int open_settings = 0;
+
+    static struct option long_opts[] = {
+        { "max-cells", required_argument, NULL, 'm' },
+        { "config",    required_argument, NULL, 'c' },
+        { "startup",   required_argument, NULL, 's' },
+        { "app",       required_argument, NULL, 'a' },
+        { "settings",  no_argument,       NULL, 1000 },
+        { "help",      no_argument,       NULL, 'h' },
+        { NULL,        0,                 NULL,  0  }
+    };
+
+    int opt;
+    while ((opt = getopt_long(argc, argv, "m:c:s:a:h", long_opts, NULL)) != -1) {
+        switch (opt) {
+        case 1000:
+            open_settings = 1;
+            break;
+        case 'a':
+            initial_app = optarg;
+            break;
+        case 'm':
+            max_cells_override = atoi(optarg);
+            break;
+        case 'c':
+            config_path = optarg;
+            break;
+        case 's':
+            startup_cmd = optarg;
+            break;
+        case 'h':
+            print_usage(argv[0]);
+            return 0;
+        default:
+            print_usage(argv[0]);
+            return 1;
+        }
+    }
+
+    struct spiral_server server;
+    if (spiral_server_init(&server, config_path, max_cells_override, startup_cmd,
+                           open_settings != 0, initial_app) != 0) {
+        fprintf(stderr, "spiral: failed to initialize Wayland compositor\n");
+        spiral_server_destroy(&server);
+        return 1;
+    }
+
+    int rc = spiral_server_run(&server);
+    spiral_server_destroy(&server);
+    return rc;
+}

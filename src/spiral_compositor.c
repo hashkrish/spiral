@@ -1,0 +1,2101 @@
+#include "spiral_compositor.h"
+#include "spiral_render.h"
+#include "spiral_ui.h"
+
+#include <linux/input-event-codes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <unistd.h>
+#include <wlr/util/log.h>
+#include <xkbcommon/xkbcommon.h>
+
+static void safe_copy(char *dst, size_t cap, const char *src) {
+    if (!dst || cap == 0) return;
+    snprintf(dst, cap, "%s", src ? src : "");
+}
+
+static struct spiral_output *primary_output(struct spiral_server *server) {
+    if (wl_list_empty(&server->outputs)) return NULL;
+    return wl_container_of(server->outputs.next, (struct spiral_output *)NULL, link);
+}
+
+static bool match_widget_toplevel(const struct spiral_config *cfg,
+                                  int widget_idx,
+                                  const struct spiral_toplevel *tl) {
+    if (widget_idx < 0 || (size_t)widget_idx >= cfg->widget_count) return false;
+    if (!cfg->widgets[widget_idx].enabled ||
+        cfg->widgets[widget_idx].kind == WIDGET_AI ||
+        cfg->widgets[widget_idx].kind == WIDGET_SETTINGS)
+        return false;
+    /* Several widgets launch the same terminal binary. Its app_id is ambiguous. */
+    if (tl->widget_idx >= 0) return tl->widget_idx == widget_idx;
+    const char *hint = cfg->widgets[widget_idx].app_id;
+    if (!hint[0]) return false;
+    if (cfg->widgets[widget_idx].kind != WIDGET_TERMINAL) {
+        for (size_t i = 0; i < cfg->widget_count; i++) {
+            if (cfg->widgets[i].kind == WIDGET_TERMINAL &&
+                strcasecmp(hint, cfg->widgets[i].app_id) == 0) return false;
+        }
+    }
+    if (tl->xdg_toplevel->app_id && strcasecmp(tl->xdg_toplevel->app_id, hint) == 0) return true;
+    if (tl->xdg_toplevel->app_id && strstr(tl->xdg_toplevel->app_id, hint) != NULL) return true;
+    if (tl->xdg_toplevel->title && strstr(tl->xdg_toplevel->title, hint) != NULL) return true;
+    return false;
+}
+
+static void redraw(struct spiral_server *server) {
+    if (server->home_visible) server->home_dirty = true;
+    if (server->settings_visible) server->settings_dirty = true;
+    if (server->app_visible) server->app_dirty = true;
+    if (!server->home_visible && !server->settings_visible && !server->app_visible) return;
+    if (!server->output_layout) return;
+    struct spiral_output *out = primary_output(server);
+    if (out) wlr_output_schedule_frame(out->wlr_output);
+}
+
+static void refresh_widgets(struct spiral_server *server) {
+    const char *hints[SPIRAL_MAX_WIDGETS] = {0};
+    for (size_t i = 0; i < server->cfg.widget_count; i++) {
+        hints[i] = server->learner.stats[i].llm_hint;
+    }
+    spiral_widgets_refresh(&server->widgets, &server->cfg, hints, server->learner.total_interactions);
+    redraw(server);
+}
+
+static void refresh_and_rank(struct spiral_server *server) {
+    refresh_widgets(server);
+    spiral_learner_rank(&server->learner, &server->cfg, &server->widgets, time(NULL));
+}
+
+static int visible_count(const struct spiral_server *server) {
+    int cap = spiral_normalize_max_cells(server->cfg.max_cells);
+    return server->learner.ranked_count < cap ? server->learner.ranked_count : cap;
+}
+
+static void select_rank(struct spiral_server *server, int rank, bool keyboard) {
+    server->selected_rank = rank;
+    server->pointer_on_cell = false;
+    server->active_is_keyboard = keyboard;
+    redraw(server);
+}
+
+static void set_prompt(struct spiral_server *server, bool active) {
+    if (active && !visible_count(server)) return;
+    server->prompt_active = active;
+    server->pending_g = false;
+    server->pointer_on_cell = false;
+    server->prompt_buf[0] = '\0';
+    server->prompt_len = 0;
+    wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+    redraw(server);
+}
+
+static void update_scene_visibility(struct spiral_server *server) {
+    if (server->home_buffer_node) {
+        wlr_scene_node_set_enabled(&server->home_buffer_node->node,
+                                   server->home_visible && !server->settings_visible && !server->app_visible);
+    }
+    if (server->settings_buffer_node) {
+        wlr_scene_node_set_enabled(&server->settings_buffer_node->node, server->settings_visible);
+    }
+    if (server->app_buffer_node) {
+        wlr_scene_node_set_enabled(&server->app_buffer_node->node, server->app_visible);
+    }
+    struct spiral_toplevel *tl;
+    wl_list_for_each(tl, &server->toplevels, link) {
+        bool show = (!server->home_visible && !server->settings_visible && !server->app_visible &&
+                     tl == server->focused && tl->mapped);
+        wlr_scene_node_set_enabled(&tl->scene_tree->node, show);
+    }
+}
+
+static void maybe_auto_add_apps(struct spiral_server *server, bool force) {
+    if (!server->cfg.auto_add_apps) return;
+    if (!force && !server->auto_add_dirty) return;
+    time_t now = time(NULL);
+    if (!force && server->last_auto_add_scan > 0 && difftime(now, server->last_auto_add_scan) < 5.0) {
+        return;
+    }
+    server->auto_add_dirty = false;
+    server->last_auto_add_scan = now;
+
+    struct spiral_desktop_entry desktops[SPIRAL_APP_MAX_DESKTOP];
+    size_t dcount = spiral_desktop_scan(desktops, SPIRAL_APP_MAX_DESKTOP);
+    int added = spiral_learner_auto_add_apps(&server->learner, &server->cfg,
+                                             desktops, dcount, now);
+    if (added > 0) {
+        spiral_config_save(&server->cfg, NULL);
+        if (server->settings.item_count > 0) {
+            spiral_settings_rebuild(&server->settings, &server->cfg);
+        }
+        server->home_dirty = true;
+        wlr_log(WLR_INFO, "Auto-added %d app(s) to Home spiral based on usage", added);
+    }
+}
+
+static void record_focus_dwell(struct spiral_server *server, struct spiral_toplevel *tl) {
+    if (!tl || tl->focus_start == 0) return;
+    time_t now = time(NULL);
+    time_t end_ts = server->is_idle && server->idle_since > 0 ? server->idle_since : now;
+    double secs = difftime(end_ts, tl->focus_start);
+    tl->focus_start = 0;
+    if (secs >= 1.0) {
+        const char *app_id = tl->xdg_toplevel ? tl->xdg_toplevel->app_id : NULL;
+        const char *title = tl->xdg_toplevel ? tl->xdg_toplevel->title : NULL;
+        spiral_learner_record_app_dwell(&server->learner, tl->widget_idx, app_id, title, secs, now);
+        server->auto_add_dirty = true;
+        refresh_and_rank(server);
+    }
+}
+
+static void note_user_activity(struct spiral_server *server) {
+    time_t now = time(NULL);
+    if (server->is_idle) {
+        int idle_sec = (int)difftime(now, server->idle_since > 0 ? server->idle_since : now);
+        server->is_idle = false;
+        server->idle_since = 0;
+        spiral_learner_record_idle(&server->learner, false, idle_sec, now);
+        if (server->focused && !server->home_visible && !server->settings_visible && !server->app_visible) {
+            server->focused->focus_start = now;
+        }
+    }
+    server->last_input_ts = now;
+}
+
+static void show_home(struct spiral_server *server) {
+    if (server->focused) {
+        record_focus_dwell(server, server->focused);
+        if (server->focused->xdg_toplevel->base->initialized) {
+            wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
+        }
+    }
+    server->settings_visible = false;
+    server->app_visible = false;
+    server->app_return_to_settings = false;
+    server->home_visible = true;
+    server->pending_g = false;
+    spiral_search_close(&server->search);
+    select_rank(server, 0, false);
+    wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+    wlr_seat_keyboard_clear_focus(server->seat);
+    wlr_seat_pointer_clear_focus(server->seat);
+    maybe_auto_add_apps(server, false);
+    refresh_and_rank(server);
+    update_scene_visibility(server);
+}
+
+static void show_settings(struct spiral_server *server) {
+    if (server->focused) {
+        record_focus_dwell(server, server->focused);
+        if (server->focused->xdg_toplevel->base->initialized) {
+            wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
+        }
+    }
+    server->home_visible = false;
+    server->app_visible = false;
+    server->prompt_active = false;
+    spiral_search_close(&server->search);
+    server->pending_g = false;
+    server->settings_visible = true;
+    server->settings_dirty = true;
+    spiral_settings_rebuild(&server->settings, &server->cfg);
+    if (server->settings.selected_rank >= server->settings.cell_count) {
+        server->settings.selected_rank = 0;
+    }
+    wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+    wlr_seat_keyboard_clear_focus(server->seat);
+    wlr_seat_pointer_clear_focus(server->seat);
+    update_scene_visibility(server);
+    redraw(server);
+}
+
+static void show_app(struct spiral_server *server, enum spiral_app_kind kind) {
+    if (kind == SPIRAL_APP_NONE) return;
+    if (server->focused) {
+        record_focus_dwell(server, server->focused);
+        if (server->focused->xdg_toplevel->base->initialized) {
+            wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
+        }
+    }
+    server->home_visible = false;
+    server->settings_visible = false;
+    server->prompt_active = false;
+    spiral_search_close(&server->search);
+    server->pending_g = false;
+    server->app_return_to_settings = false;
+    server->app_visible = true;
+    server->app_dirty = true;
+    spiral_apps_open(&server->app, kind, &server->cfg, &server->widgets);
+    wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+    wlr_seat_keyboard_clear_focus(server->seat);
+    wlr_seat_pointer_clear_focus(server->seat);
+    update_scene_visibility(server);
+    redraw(server);
+}
+
+static void show_wallpaper_picker(struct spiral_server *server) {
+    server->home_visible = false;
+    server->settings_visible = false;
+    server->prompt_active = false;
+    spiral_search_close(&server->search);
+    server->pending_g = false;
+    server->app_return_to_settings = true;
+    server->app_visible = true;
+    server->app_dirty = true;
+    spiral_apps_open_wallpaper_picker(&server->app, &server->cfg, &server->widgets);
+    wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+    wlr_seat_keyboard_clear_focus(server->seat);
+    wlr_seat_pointer_clear_focus(server->seat);
+    update_scene_visibility(server);
+    redraw(server);
+}
+
+static void spawn_command(struct spiral_server *server, const char *cmd);
+
+static void apply_app_result(struct spiral_server *server, struct spiral_app_result res) {
+    if (res.flags & APP_RES_CONFIG_CHANGED) {
+        refresh_and_rank(server);
+        server->home_dirty = true;
+    } else if (res.flags & APP_RES_REFRESH_SYS) {
+        refresh_widgets(server);
+    }
+    if ((res.flags & APP_RES_EXEC) && res.exec_cmd[0]) {
+        if (server->app.kind == SPIRAL_APP_LAUNCHER) {
+            const char *app_label = res.app_name[0] ? res.app_name : res.exec_cmd;
+            spiral_learner_record_search_select(&server->learner,
+                                                server->app.search_query, "app",
+                                                res.exec_cmd, app_label, -1, time(NULL));
+            server->auto_add_dirty = true;
+        }
+        spawn_command(server, res.exec_cmd);
+    }
+    if (res.flags & APP_RES_CLOSE) {
+        bool back_to_settings = server->app_return_to_settings;
+        server->app_return_to_settings = false;
+        spiral_apps_close(&server->app);
+        if (back_to_settings) show_settings(server);
+        else show_home(server);
+        return;
+    }
+    redraw(server);
+}
+
+static void apply_settings_changes(struct spiral_server *server, unsigned chg) {
+    if (chg & SETTINGS_CHG_LLM) {
+        spiral_llm_update_config(&server->llm, &server->cfg.llm);
+    }
+    if (chg & SETTINGS_CHG_WIDGETS) {
+        if (server->settings.removed_widget_id[0]) {
+            if (strncmp(server->settings.removed_widget_id, "auto_", 5) == 0) {
+                spiral_learner_ignore_auto(&server->learner, server->settings.removed_widget_id);
+            }
+            server->settings.removed_widget_id[0] = '\0';
+        }
+        spiral_learner_sync_widgets(&server->learner, &server->cfg);
+    }
+    if (chg & SETTINGS_CHG_CONFIG) {
+        server->auto_add_dirty = true;
+        if (server->selected_rank >= server->cfg.max_cells) {
+            server->selected_rank = 0;
+        }
+        refresh_and_rank(server);
+        server->home_dirty = true;
+    }
+    if (chg & SETTINGS_CHG_SYNC_NOW) {
+        if (server->cfg.llm.provider != LLM_PROVIDER_NONE) {
+            spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner,
+                                    &server->widgets, NULL);
+            server->last_llm_sync = time(NULL);
+        }
+    }
+    if (chg & SETTINGS_CHG_PICK_WALLPAPER) {
+        show_wallpaper_picker(server);
+        return;
+    }
+    if (chg & SETTINGS_CHG_CLOSE) {
+        show_home(server);
+        return;
+    }
+    redraw(server);
+}
+
+static void fit_toplevel_to_output(struct spiral_server *server, struct spiral_toplevel *tl) {
+    struct spiral_output *out = primary_output(server);
+    if (!out || !tl || !tl->xdg_toplevel->base->initialized) return;
+    wlr_scene_node_set_position(&tl->scene_tree->node, 0, 0);
+    wlr_xdg_toplevel_set_size(tl->xdg_toplevel, out->width, out->height);
+    wlr_xdg_toplevel_set_fullscreen(tl->xdg_toplevel, true);
+}
+
+static void focus_toplevel(struct spiral_server *server, struct spiral_toplevel *tl) {
+    if (!tl || !tl->mapped) return;
+
+    if (server->focused && server->focused != tl) {
+        record_focus_dwell(server, server->focused);
+        if (server->focused->xdg_toplevel->base->initialized) {
+            wlr_xdg_toplevel_set_activated(server->focused->xdg_toplevel, false);
+        }
+    }
+
+    server->focused = tl;
+    server->home_visible = false;
+    server->settings_visible = false;
+    server->app_visible = false;
+    server->prompt_active = false;
+    tl->focus_start = time(NULL);
+    spiral_learner_record_focus(&server->learner, tl->widget_idx,
+                                tl->xdg_toplevel ? tl->xdg_toplevel->app_id : NULL,
+                                tl->xdg_toplevel ? tl->xdg_toplevel->title : NULL,
+                                tl->focus_start);
+    server->auto_add_dirty = true;
+
+    fit_toplevel_to_output(server, tl);
+    if (tl->xdg_toplevel->base->initialized) {
+        wlr_xdg_toplevel_set_activated(tl->xdg_toplevel, true);
+    }
+    wlr_scene_node_raise_to_top(&tl->scene_tree->node);
+    wlr_scene_node_raise_to_top(&server->overlay_tree->node);
+
+    struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
+    if (kb) {
+        wlr_seat_keyboard_notify_enter(server->seat, tl->xdg_toplevel->base->surface,
+                                       kb->keycodes, kb->num_keycodes, &kb->modifiers);
+    }
+    update_scene_visibility(server);
+    redraw(server);
+}
+
+static void spawn_command(struct spiral_server *server, const char *cmd) {
+    if (!cmd || !cmd[0]) return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (server->socket_name[0]) {
+            setenv("WAYLAND_DISPLAY", server->socket_name, 1);
+            setenv("XDG_SESSION_TYPE", "wayland", 1);
+            unsetenv("DISPLAY");
+        }
+        execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+}
+
+static void activate_widget_cell(struct spiral_server *server, int widget_idx) {
+    if (widget_idx < 0 || (size_t)widget_idx >= server->cfg.widget_count) return;
+    time_t now = time(NULL);
+    spiral_learner_record_click(&server->learner, (size_t)widget_idx, now);
+
+    const struct spiral_widget_def *w = &server->cfg.widgets[widget_idx];
+    if (w->kind == WIDGET_AI) {
+        set_prompt(server, true);
+        return;
+    }
+    if (w->kind == WIDGET_SETTINGS) {
+        show_settings(server);
+        return;
+    }
+    enum spiral_app_kind app_kind = spiral_app_kind_for_widget(w->kind);
+    if (app_kind != SPIRAL_APP_NONE) {
+        show_app(server, app_kind);
+        return;
+    }
+
+    /* Focus already-running window for this widget if present */
+    struct spiral_toplevel *tl;
+    wl_list_for_each(tl, &server->toplevels, link) {
+        if (tl->mapped && match_widget_toplevel(&server->cfg, widget_idx, tl)) {
+            focus_toplevel(server, tl);
+            refresh_and_rank(server);
+            return;
+        }
+    }
+
+    if (!w->app_cmd[0]) {
+        wlr_log(WLR_INFO, "No app_cmd set for %s", w->title);
+        return;
+    }
+    server->last_launched_widget = widget_idx;
+    server->last_launch_time = now;
+    spawn_command(server, w->app_cmd);
+}
+
+static void render_buffers_if_dirty(struct spiral_server *server) {
+    struct spiral_output *out = primary_output(server);
+    if (!out || out->width <= 0 || out->height <= 0) return;
+
+    if (server->home_dirty && server->home_visible) {
+        struct wlr_buffer *buf = NULL;
+        if (server->search.active) {
+            spiral_search_compute_layout(&server->search, &server->cfg, out->width, out->height);
+            server->layout = server->search.layout;
+            struct spiral_screen_spec screen;
+            spiral_search_build_screen(&server->search, &screen);
+            buf = spiral_render_screen_buffer(out->width, out->height,
+                                              &server->cfg, &server->search.layout, &screen);
+        } else {
+            spiral_layout_ui(&server->layout, visible_count(server), out->width, out->height,
+                             server->cfg.cell_size, server->cfg.cell_shrink, server->cfg.cell_gap);
+
+            struct spiral_render_state rs;
+            memset(&rs, 0, sizeof(rs));
+            rs.cfg = &server->cfg;
+            rs.layout = &server->layout;
+            rs.learner = &server->learner;
+            rs.widgets = &server->widgets;
+            rs.active_rank = server->prompt_active ? 0 : server->selected_rank;
+            rs.active_is_keyboard = !server->prompt_active && server->active_is_keyboard;
+            rs.prompt_text = server->prompt_active ? server->prompt_buf : NULL;
+            rs.llm_busy = spiral_llm_is_busy(&server->llm);
+
+            struct spiral_toplevel *tl;
+            wl_list_for_each(tl, &server->toplevels, link) {
+                if (!tl->mapped) continue;
+                for (size_t i = 0; i < server->cfg.widget_count; i++) {
+                    if (match_widget_toplevel(&server->cfg, (int)i, tl)) {
+                        rs.running_flags[i] = true;
+                    }
+                }
+            }
+
+            buf = spiral_render_home(&rs);
+        }
+        if (buf) {
+            if (!server->home_buffer_node) {
+                server->home_buffer_node = wlr_scene_buffer_create(server->overlay_tree, buf);
+            } else {
+                wlr_scene_buffer_set_buffer(server->home_buffer_node, buf);
+            }
+            wlr_scene_node_set_position(&server->home_buffer_node->node, 0, 0);
+            wlr_buffer_drop(buf);
+        }
+        server->home_dirty = false;
+    }
+
+    if (server->settings_dirty && server->settings_visible) {
+        struct wlr_buffer *buf = spiral_render_settings(out->width, out->height,
+                                                        &server->cfg, &server->settings);
+        if (buf) {
+            if (!server->settings_buffer_node) {
+                server->settings_buffer_node = wlr_scene_buffer_create(server->overlay_tree, buf);
+            } else {
+                wlr_scene_buffer_set_buffer(server->settings_buffer_node, buf);
+            }
+            wlr_scene_node_set_position(&server->settings_buffer_node->node, 0, 0);
+            wlr_buffer_drop(buf);
+        }
+        server->settings_dirty = false;
+    }
+
+    if (server->app_dirty && server->app_visible) {
+        spiral_apps_compute_layout(&server->app, &server->cfg, out->width, out->height);
+        struct spiral_screen_spec screen;
+        spiral_apps_build_screen(&server->app, &screen);
+        struct wlr_buffer *buf = spiral_render_screen_buffer(
+            out->width, out->height, &server->cfg, &server->app.layout, &screen);
+        if (buf) {
+            if (!server->app_buffer_node) {
+                server->app_buffer_node = wlr_scene_buffer_create(server->overlay_tree, buf);
+            } else {
+                wlr_scene_buffer_set_buffer(server->app_buffer_node, buf);
+            }
+            wlr_scene_node_set_position(&server->app_buffer_node->node, 0, 0);
+            wlr_buffer_drop(buf);
+        }
+        server->app_dirty = false;
+    }
+}
+
+static void process_cursor_motion(struct spiral_server *server, uint32_t time_msec) {
+    if (server->app_visible) {
+        struct spiral_app_state *app = &server->app;
+        if (app->input_mode != AINPUT_NONE) return;
+        int rank = spiral_hit_test(&app->layout, server->cursor->x, server->cursor->y);
+        if (rank >= app->cell_count) rank = -1;
+        if (rank >= 0 && (rank != app->selected_rank || app->active_is_keyboard)) {
+            app->selected_rank = rank;
+            app->pointer_on_cell = true;
+            app->active_is_keyboard = false;
+            redraw(server);
+        } else if (rank < 0 && app->pointer_on_cell && !app->active_is_keyboard) {
+            app->selected_rank = 0;
+            app->pointer_on_cell = false;
+            redraw(server);
+        }
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, rank >= 0 ? "pointer" : "default");
+        return;
+    }
+
+    if (server->settings_visible) {
+        struct spiral_settings *st = &server->settings;
+        if (st->search_active || st->editing) return;
+        double x = server->cursor->x, y = server->cursor->y;
+        int rank = spiral_hit_test(&st->layout, x, y);
+        if (rank >= st->cell_count) rank = -1;
+        if (rank >= 0 && (rank != st->selected_rank || st->active_is_keyboard)) {
+            st->selected_rank = rank;
+            st->pointer_on_cell = true;
+            st->active_is_keyboard = false;
+            redraw(server);
+        } else if (rank < 0 && st->pointer_on_cell && !st->active_is_keyboard) {
+            st->selected_rank = 0;
+            st->pointer_on_cell = false;
+            redraw(server);
+        }
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, rank >= 0 ? "pointer" : "default");
+        return;
+    }
+
+    if (server->home_visible) {
+        double x = server->cursor->x, y = server->cursor->y;
+        if (server->prompt_active) return;
+        int rank = spiral_hit_test(&server->layout, x, y);
+        if (rank >= visible_count(server)) rank = -1;
+        if (rank >= 0 && (rank != server->selected_rank || server->active_is_keyboard))
+            select_rank(server, rank, false);
+        if (rank < 0 && server->pointer_on_cell && !server->active_is_keyboard) {
+            server->selected_rank = 0;
+            redraw(server);
+        }
+        server->pointer_on_cell = rank >= 0;
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, rank >= 0 ? "pointer" : "default");
+        return;
+    }
+
+    double sx = 0, sy = 0;
+    struct wlr_scene_node *node = wlr_scene_node_at(
+        &server->app_tree->node, server->cursor->x, server->cursor->y, &sx, &sy);
+    struct wlr_surface *surface = NULL;
+    if (node && node->type == WLR_SCENE_NODE_BUFFER) {
+        struct wlr_scene_buffer *sbuf = wlr_scene_buffer_from_node(node);
+        struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(sbuf);
+        if (ss) surface = ss->surface;
+    }
+    if (surface) {
+        wlr_seat_pointer_notify_enter(server->seat, surface, sx, sy);
+        wlr_seat_pointer_notify_motion(server->seat, time_msec, sx, sy);
+    } else {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+        wlr_seat_pointer_clear_focus(server->seat);
+    }
+}
+
+static void handle_cursor_motion(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, cursor_motion);
+    struct wlr_pointer_motion_event *ev = data;
+    note_user_activity(server);
+    wlr_cursor_move(server->cursor, &ev->pointer->base, ev->delta_x, ev->delta_y);
+    process_cursor_motion(server, ev->time_msec);
+}
+
+static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, cursor_motion_absolute);
+    struct wlr_pointer_motion_absolute_event *ev = data;
+    note_user_activity(server);
+    wlr_cursor_warp_absolute(server->cursor, &ev->pointer->base, ev->x, ev->y);
+    process_cursor_motion(server, ev->time_msec);
+}
+
+static void set_max_cells(struct spiral_server *server, int next) {
+    next = spiral_normalize_max_cells(next);
+    if (next != server->cfg.max_cells) {
+        server->cfg.max_cells = next;
+        if (server->selected_rank >= next) server->selected_rank = 0;
+        server->pointer_on_cell = false;
+        spiral_layout_ui(&server->layout, visible_count(server),
+                         server->layout.output_w, server->layout.output_h,
+                         server->cfg.cell_size, server->cfg.cell_shrink, server->cfg.cell_gap);
+        redraw(server);
+    }
+}
+
+static void change_max_cells(struct spiral_server *server, int delta) {
+    int next = spiral_step_max_cells(server->cfg.max_cells, delta);
+    set_max_cells(server, next);
+}
+
+static void adjust_priority(struct spiral_server *server, int idx, bool pin) {
+    if (pin) spiral_learner_toggle_pin(&server->learner, idx, time(NULL));
+    else spiral_learner_demote(&server->learner, idx, time(NULL));
+    refresh_and_rank(server);
+    /* Follow the widget while it remains visible. */
+    int next = 0;
+    for (int i = 0; i < visible_count(server); i++) {
+        if (server->learner.ordered_indices[i] == idx) next = i;
+    }
+    select_rank(server, next, server->active_is_keyboard);
+}
+
+static void apply_prompt(struct spiral_server *server) {
+    if (!server->prompt_len) return;
+    spiral_learner_apply_prompt(&server->learner, &server->cfg, server->prompt_buf, time(NULL));
+    spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner,
+                            &server->widgets, server->prompt_buf);
+    server->last_llm_sync = time(NULL);
+    set_prompt(server, false);
+    select_rank(server, 0, false);
+    refresh_and_rank(server);
+}
+
+static void activate_search_rank(struct spiral_server *server, int rank) {
+    struct spiral_universal_search *us = &server->search;
+    if (!us->active || rank < 0 || rank >= us->cell_count) return;
+    if (rank == 0) {
+        us->typing = true;
+        redraw(server);
+        return;
+    }
+    struct spiral_search_item item = us->cells[rank];
+    const char *kind_str = "other";
+    int widget_idx = -1;
+    const char *boost_key = item.target;
+    switch (item.kind) {
+    case USEARCH_WIDGET:
+        kind_str = "widget";
+        widget_idx = item.value;
+        if (widget_idx >= 0 && (size_t)widget_idx < server->cfg.widget_count) {
+            boost_key = server->cfg.widgets[widget_idx].id;
+        }
+        break;
+    case USEARCH_APP:      kind_str = "app"; break;
+    case USEARCH_SETTING:  kind_str = "setting"; break;
+    case USEARCH_NOTE:     kind_str = "note"; break;
+    case USEARCH_BOOKMARK: kind_str = "bookmark"; break;
+    case USEARCH_FILE:     kind_str = "file"; break;
+    default:               break;
+    }
+    spiral_learner_record_search_select(&server->learner, us->query, kind_str,
+                                        boost_key, item.title, widget_idx, time(NULL));
+    spiral_search_close(us);
+    switch (item.kind) {
+    case USEARCH_WIDGET:
+        activate_widget_cell(server, item.value);
+        break;
+    case USEARCH_APP:
+        if (item.target[0]) {
+            server->auto_add_dirty = true;
+            spawn_command(server, item.target);
+        }
+        break;
+    case USEARCH_SETTING:
+        show_settings(server);
+        spiral_settings_set_search(&server->settings, &server->cfg, item.target);
+        server->settings.search_active = false;
+        if (server->settings.cell_count > 1) {
+            server->settings.selected_rank = 1;
+            server->settings.active_is_keyboard = true;
+        }
+        redraw(server);
+        break;
+    case USEARCH_NOTE:
+        show_app(server, SPIRAL_APP_NOTES);
+        if (item.target[0]) {
+            spiral_apps_begin_search(&server->app);
+            spiral_apps_input_append(&server->app, &server->cfg, &server->widgets, item.target);
+            server->app.input_mode = AINPUT_NONE;
+            if (server->app.cell_count > 1) {
+                server->app.selected_rank = 1;
+                server->app.active_is_keyboard = true;
+            }
+        }
+        redraw(server);
+        break;
+    case USEARCH_BOOKMARK:
+        if (item.target[0]) {
+            char q[SPIRAL_STR_LONG * 2];
+            char cmd[SPIRAL_STR_LONG * 2 + 32];
+            spiral_shell_quote(item.target, q, sizeof(q));
+            snprintf(cmd, sizeof(cmd), "xdg-open %s", q);
+            spawn_command(server, cmd);
+        }
+        break;
+    case USEARCH_FILE:
+        if (item.is_dir) {
+            show_app(server, SPIRAL_APP_FILES);
+            if (item.target[0]) {
+                snprintf(server->app.files_cwd, sizeof(server->app.files_cwd), "%s", item.target);
+                spiral_apps_refresh(&server->app, &server->cfg, &server->widgets);
+            }
+            redraw(server);
+        } else if (item.target[0]) {
+            char q[SPIRAL_STR_LONG * 2];
+            char cmd[SPIRAL_STR_LONG * 2 + 32];
+            spiral_shell_quote(item.target, q, sizeof(q));
+            snprintf(cmd, sizeof(cmd), "xdg-open %s", q);
+            spawn_command(server, cmd);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static bool handle_spiral_nav_key(const struct spiral_layout *layout,
+                                  int count, int rank, bool *pending_g,
+                                  uint32_t mods, xkb_keysym_t sym, int *out_rank);
+
+static void handle_search_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+    bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
+    bool alt = (mods & WLR_MODIFIER_ALT) != 0;
+    bool super = (mods & WLR_MODIFIER_LOGO) != 0;
+    struct spiral_universal_search *us = &server->search;
+
+    if (us->typing) {
+        server->pending_g = false;
+        if (sym == XKB_KEY_Escape) {
+            spiral_search_close(us);
+            redraw(server);
+        } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+            if (us->selected_rank > 0 && us->selected_rank < us->cell_count) {
+                activate_search_rank(server, us->selected_rank);
+            } else {
+                us->typing = true;
+                redraw(server);
+            }
+        } else if (ctrl && (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+            us->selected_rank = 0;
+            us->active_is_keyboard = false;
+            us->typing = true;
+            redraw(server);
+        } else if (ctrl && (sym == XKB_KEY_n || sym == XKB_KEY_N)) {
+            int next = spiral_step_rank(us->cell_count, us->selected_rank, +1);
+            if (next >= 0) {
+                us->selected_rank = next;
+                us->active_is_keyboard = (next > 0);
+            }
+            redraw(server);
+        } else if (sym == XKB_KEY_Down || sym == XKB_KEY_Up ||
+                   sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+            int dr = (sym == XKB_KEY_Down) - (sym == XKB_KEY_Up);
+            int dc = (sym == XKB_KEY_Right) - (sym == XKB_KEY_Left);
+            us->typing = false;
+            int next = spiral_move_rank(&us->layout, us->cell_count, us->selected_rank, dr, dc);
+            if (next >= 0) {
+                us->selected_rank = next;
+                us->active_is_keyboard = true;
+            }
+            redraw(server);
+        } else if (sym == XKB_KEY_BackSpace) {
+            spiral_search_backspace(us, &server->cfg, &server->settings);
+            redraw(server);
+        } else if (!ctrl && !alt && !super) {
+            char bytes[8];
+            int len = xkb_keysym_to_utf8(sym, bytes, sizeof(bytes)) - 1;
+            if (len > 0 && (unsigned char)bytes[0] >= 32 && bytes[0] != 127) {
+                spiral_search_append(us, &server->cfg, &server->settings, bytes);
+                redraw(server);
+            }
+        }
+        return;
+    }
+
+    if (ctrl && !alt && !super && (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+        us->typing = true;
+        us->selected_rank = 0;
+        us->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+
+    int next_rank = us->selected_rank;
+    if (handle_spiral_nav_key(&us->layout, us->cell_count, us->selected_rank,
+                              &server->pending_g, mods, sym, &next_rank)) {
+        if (next_rank != us->selected_rank) {
+            us->selected_rank = next_rank;
+            us->pointer_on_cell = false;
+            us->active_is_keyboard = true;
+            redraw(server);
+        }
+        return;
+    }
+    if (sym == XKB_KEY_Escape) {
+        spiral_search_close(us);
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_slash && !ctrl && !alt && !super) {
+        us->typing = true;
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_question && !ctrl && !alt && !super) {
+        spiral_search_close(us);
+        set_prompt(server, true);
+        return;
+    }
+    if (sym == XKB_KEY_Home) {
+        us->selected_rank = 0;
+        us->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+    if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+        int target = (int)(sym - XKB_KEY_1);
+        if (target < us->cell_count) activate_search_rank(server, target);
+        return;
+    }
+    if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+        (!ctrl && !alt && !super && sym == XKB_KEY_space)) {
+        activate_search_rank(server, us->selected_rank);
+        return;
+    }
+}
+
+static void handle_cursor_button(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, cursor_button);
+    struct wlr_pointer_button_event *ev = data;
+    note_user_activity(server);
+
+    if (server->app_visible) {
+        if (ev->state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+        struct spiral_app_state *app = &server->app;
+        int rank = spiral_hit_test(&app->layout, server->cursor->x, server->cursor->y);
+        if (rank >= app->cell_count) rank = -1;
+
+        if (app->input_mode == AINPUT_SEARCH) {
+            if (ev->button == BTN_LEFT) {
+                if (rank > 0) {
+                    app->input_mode = AINPUT_NONE;
+                    app->selected_rank = rank;
+                    app->pointer_on_cell = true;
+                    apply_app_result(server, spiral_apps_activate_rank(app, &server->cfg, &server->widgets, rank));
+                } else if (rank == 0) {
+                    app->input_mode = AINPUT_NONE;
+                    if (app->cell_count > 1) app->selected_rank = 1;
+                    redraw(server);
+                } else {
+                    spiral_apps_clear_search(app, &server->cfg, &server->widgets);
+                    redraw(server);
+                }
+            }
+            return;
+        }
+        if (app->input_mode != AINPUT_NONE) {
+            if (ev->button == BTN_LEFT) {
+                if (rank == 0) apply_app_result(server, spiral_apps_commit_input(app, &server->cfg, &server->widgets));
+                else {
+                    spiral_apps_cancel_input(app);
+                    redraw(server);
+                }
+            }
+            return;
+        }
+        if (rank < 0) {
+            if (ev->button == BTN_LEFT) {
+                apply_app_result(server, spiral_apps_back(app, &server->cfg, &server->widgets));
+            }
+            return;
+        }
+        app->selected_rank = rank;
+        app->pointer_on_cell = true;
+        app->active_is_keyboard = false;
+        if (ev->button == BTN_LEFT) {
+            apply_app_result(server, spiral_apps_activate_rank(app, &server->cfg, &server->widgets, rank));
+        } else if (ev->button == BTN_RIGHT || ev->button == BTN_MIDDLE) {
+            apply_app_result(server, spiral_apps_secondary_rank(
+                app, &server->cfg, &server->widgets, rank, ev->button == BTN_MIDDLE));
+        }
+        return;
+    }
+
+    if (server->settings_visible) {
+        if (ev->state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+        struct spiral_settings *st = &server->settings;
+        int rank = spiral_hit_test(&st->layout, server->cursor->x, server->cursor->y);
+        if (rank >= st->cell_count) rank = -1;
+
+        if (st->editing) {
+            if (ev->button == BTN_LEFT) {
+                if (rank == 0) apply_settings_changes(server, spiral_settings_commit_edit(st, &server->cfg));
+                else {
+                    spiral_settings_cancel_edit(st);
+                    redraw(server);
+                }
+            }
+            return;
+        }
+        if (st->search_active) {
+            if (ev->button == BTN_LEFT) {
+                if (rank > 0) {
+                    st->search_active = false;
+                    st->selected_rank = rank;
+                    st->pointer_on_cell = true;
+                    apply_settings_changes(server, spiral_settings_activate_rank(st, &server->cfg, rank));
+                } else if (rank == 0) {
+                    st->search_active = false;
+                    if (st->cell_count > 1) st->selected_rank = 1;
+                    redraw(server);
+                } else {
+                    spiral_settings_clear_search(st, &server->cfg);
+                    redraw(server);
+                }
+            }
+            return;
+        }
+        if (rank < 0) {
+            if (ev->button == BTN_LEFT) {
+                apply_settings_changes(server, spiral_settings_back(st, &server->cfg));
+            }
+            return;
+        }
+        st->selected_rank = rank;
+        st->pointer_on_cell = true;
+        st->active_is_keyboard = false;
+        if (ev->button == BTN_LEFT) {
+            apply_settings_changes(server, spiral_settings_activate_rank(st, &server->cfg, rank));
+        } else if (ev->button == BTN_RIGHT || ev->button == BTN_MIDDLE) {
+            apply_settings_changes(server, spiral_settings_step_rank(
+                st, &server->cfg, rank, ev->button == BTN_RIGHT ? +1 : -1));
+        }
+        return;
+    }
+
+    if (server->home_visible) {
+        if (ev->state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+        double x = server->cursor->x, y = server->cursor->y;
+        int rank = spiral_hit_test(&server->layout, x, y);
+        if (server->prompt_active) {
+            if (ev->button == BTN_LEFT) {
+                if (rank == 0) apply_prompt(server);
+                else set_prompt(server, false);
+            }
+            return;
+        }
+        if (server->search.active) {
+            if (ev->button == BTN_LEFT) {
+                if (rank > 0 && rank < server->search.cell_count) {
+                    activate_search_rank(server, rank);
+                } else if (rank == 0) {
+                    server->search.typing = true;
+                    redraw(server);
+                } else {
+                    spiral_search_close(&server->search);
+                    redraw(server);
+                }
+            }
+            return;
+        }
+        if (rank < 0 || rank >= visible_count(server)) return;
+        int idx = server->learner.ordered_indices[rank];
+        select_rank(server, rank, false);
+        server->pointer_on_cell = true;
+        if (ev->button == BTN_LEFT) activate_widget_cell(server, idx);
+        else if (ev->button == BTN_RIGHT || ev->button == BTN_MIDDLE)
+            adjust_priority(server, idx, ev->button == BTN_RIGHT);
+        return;
+    }
+
+    wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
+}
+
+static void handle_cursor_axis(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, cursor_axis);
+    struct wlr_pointer_axis_event *ev = data;
+    note_user_activity(server);
+    if (server->settings_visible || server->app_visible) {
+        return;
+    }
+    if (!server->home_visible) {
+        wlr_seat_pointer_notify_axis(server->seat, ev->time_msec, ev->orientation,
+                                     ev->delta, ev->delta_discrete, ev->source,
+                                     ev->relative_direction);
+    }
+}
+
+static void handle_cursor_frame(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, cursor_frame);
+    (void)data;
+    wlr_seat_pointer_notify_frame(server->seat);
+}
+
+static void cycle_toplevel(struct spiral_server *server) {
+    if (wl_list_empty(&server->toplevels)) return;
+    struct spiral_toplevel *start = server->focused;
+    struct spiral_toplevel *tl = NULL;
+    if (start && start->link.next != &server->toplevels) {
+        tl = wl_container_of(start->link.next, tl, link);
+    } else {
+        tl = wl_container_of(server->toplevels.next, tl, link);
+    }
+    if (tl && tl->mapped) {
+        focus_toplevel(server, tl);
+    }
+}
+
+static void handle_prompt_key(struct spiral_server *server, xkb_keysym_t sym) {
+    if (sym == XKB_KEY_Escape) {
+        set_prompt(server, false);
+    } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+        apply_prompt(server);
+    } else if (sym == XKB_KEY_BackSpace) {
+        if (!server->prompt_len) return;
+        do {
+            server->prompt_len--;
+        } while (server->prompt_len && (server->prompt_buf[server->prompt_len] & 0xc0) == 0x80);
+        server->prompt_buf[server->prompt_len] = '\0';
+        redraw(server);
+    } else {
+        char bytes[8];
+        int len = xkb_keysym_to_utf8(sym, bytes, sizeof(bytes)) - 1;
+        if (len <= 0 || (unsigned char)bytes[0] < 32 || bytes[0] == 127) return;
+        if (server->prompt_len + len >= sizeof(server->prompt_buf)) return;
+        memcpy(server->prompt_buf + server->prompt_len, bytes, len + 1);
+        server->prompt_len += len;
+        redraw(server);
+    }
+}
+
+static bool handle_spiral_nav_key(const struct spiral_layout *layout,
+                                  int count, int rank, bool *pending_g,
+                                  uint32_t mods, xkb_keysym_t sym, int *out_rank) {
+    bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
+    bool alt = (mods & WLR_MODIFIER_ALT) != 0;
+    bool super = (mods & WLR_MODIFIER_LOGO) != 0;
+    bool shift = (mods & WLR_MODIFIER_SHIFT) != 0;
+    bool plain = !ctrl && !alt && !super && !shift;
+    bool no_meta = !ctrl && !alt && !super;
+
+    if (plain && sym == XKB_KEY_g) {
+        if (*pending_g) {
+            *pending_g = false;
+            if (count > 0) *out_rank = 0;
+        } else {
+            *pending_g = true;
+            *out_rank = rank;
+        }
+        return true;
+    }
+
+    *pending_g = false;
+
+    /* Ctrl+n / Ctrl+p or Tab / Shift+Tab: step along 'e' spiral order */
+    if (ctrl && !alt && !super && (sym == XKB_KEY_n || sym == XKB_KEY_N ||
+                                   sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+        int step = (sym == XKB_KEY_n || sym == XKB_KEY_N) ? 1 : -1;
+        if (count > 0) *out_rank = spiral_step_rank(count, rank, step);
+        return true;
+    }
+    if (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab) {
+        int step = (shift || sym == XKB_KEY_ISO_Left_Tab) ? -1 : 1;
+        if (count > 0) *out_rank = spiral_step_rank(count, rank, step);
+        return true;
+    }
+
+    /* Spatial arrow keys and vim h/j/k/l */
+    int dr = (sym == XKB_KEY_Down) - (sym == XKB_KEY_Up);
+    int dc = (sym == XKB_KEY_Right) - (sym == XKB_KEY_Left);
+    if (plain) {
+        if (sym == XKB_KEY_j) dr = 1;
+        else if (sym == XKB_KEY_k) dr = -1;
+        else if (sym == XKB_KEY_l) dc = 1;
+        else if (sym == XKB_KEY_h) dc = -1;
+    }
+    if (dr || dc) {
+        int next = spiral_move_rank(layout, count, rank, dr, dc);
+        *out_rank = next >= 0 ? next : rank;
+        return true;
+    }
+
+    /* Vim row edges (0 / ^ / $) and outermost cell (G) */
+    if (no_meta && (sym == XKB_KEY_0 || sym == XKB_KEY_asciicircum)) {
+        int next = spiral_row_edge_rank(layout, count, rank, -1);
+        *out_rank = next >= 0 ? next : rank;
+        return true;
+    }
+    if (no_meta && sym == XKB_KEY_dollar) {
+        int next = spiral_row_edge_rank(layout, count, rank, +1);
+        *out_rank = next >= 0 ? next : rank;
+        return true;
+    }
+    if (no_meta && shift && (sym == XKB_KEY_G || sym == XKB_KEY_g)) {
+        if (count > 0) *out_rank = count - 1;
+        return true;
+    }
+
+    return false;
+}
+
+static void handle_settings_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+    bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
+    struct spiral_settings *st = &server->settings;
+
+    if (ctrl && (sym == XKB_KEY_s || sym == XKB_KEY_S)) {
+        server->pending_g = false;
+        apply_settings_changes(server, spiral_settings_save(st, &server->cfg));
+        return;
+    }
+
+    if (st->editing) {
+        server->pending_g = false;
+        if (sym == XKB_KEY_Escape) {
+            spiral_settings_cancel_edit(st);
+            redraw(server);
+        } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+            apply_settings_changes(server, spiral_settings_commit_edit(st, &server->cfg));
+        } else if (sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+            spiral_settings_step_edit(st, &server->cfg, sym == XKB_KEY_Right ? +1 : -1);
+            redraw(server);
+        } else if (sym == XKB_KEY_BackSpace) {
+            spiral_settings_edit_backspace(st);
+            redraw(server);
+        } else if (!ctrl) {
+            char bytes[8];
+            int len = xkb_keysym_to_utf8(sym, bytes, sizeof(bytes)) - 1;
+            if (len > 0 && (unsigned char)bytes[0] >= 32 && bytes[0] != 127) {
+                spiral_settings_edit_append(st, bytes);
+                redraw(server);
+            }
+        }
+        return;
+    }
+
+    if (st->search_active) {
+        server->pending_g = false;
+        if (sym == XKB_KEY_Escape) {
+            spiral_settings_clear_search(st, &server->cfg);
+            redraw(server);
+        } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+            if (st->selected_rank > 0 && st->selected_rank < st->cell_count) {
+                st->search_active = false;
+                apply_settings_changes(server, spiral_settings_activate_rank(st, &server->cfg, st->selected_rank));
+            } else {
+                st->search_active = true;
+                redraw(server);
+            }
+        } else if (ctrl && (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+            st->selected_rank = 0;
+            st->active_is_keyboard = false;
+            st->search_active = true;
+            redraw(server);
+        } else if (ctrl && (sym == XKB_KEY_n || sym == XKB_KEY_N)) {
+            int next = spiral_step_rank(st->cell_count, st->selected_rank, +1);
+            if (next >= 0) {
+                st->selected_rank = next;
+                st->active_is_keyboard = (next > 0);
+            }
+            redraw(server);
+        } else if (sym == XKB_KEY_BackSpace) {
+            spiral_settings_search_backspace(st, &server->cfg);
+            redraw(server);
+        } else if (sym == XKB_KEY_Down || sym == XKB_KEY_Up ||
+                   sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+            int dr = (sym == XKB_KEY_Down) - (sym == XKB_KEY_Up);
+            int dc = (sym == XKB_KEY_Right) - (sym == XKB_KEY_Left);
+            st->search_active = false;
+            int next = spiral_move_rank(&st->layout, st->cell_count, st->selected_rank, dr, dc);
+            if (next >= 0) {
+                st->selected_rank = next;
+                st->active_is_keyboard = true;
+            }
+            redraw(server);
+        } else if (!ctrl) {
+            char bytes[8];
+            int len = xkb_keysym_to_utf8(sym, bytes, sizeof(bytes)) - 1;
+            if (len > 0 && (unsigned char)bytes[0] >= 32 && bytes[0] != 127) {
+                spiral_settings_search_append(st, &server->cfg, bytes);
+                redraw(server);
+            }
+        }
+        return;
+    }
+
+    if (ctrl && !(mods & (WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO)) &&
+        st->search_query[0] != '\0' && (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+        st->search_active = true;
+        st->selected_rank = 0;
+        st->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+
+    int count = st->cell_count;
+    int rank = st->selected_rank;
+    int next_rank = rank;
+
+    if (handle_spiral_nav_key(&st->layout, count, rank, &server->pending_g, mods, sym, &next_rank)) {
+        if (next_rank != rank) {
+            st->selected_rank = next_rank;
+            st->pointer_on_cell = false;
+            st->active_is_keyboard = true;
+            redraw(server);
+        }
+        return;
+    }
+
+    if (sym == XKB_KEY_slash) {
+        spiral_settings_begin_search(st);
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_Escape || sym == XKB_KEY_BackSpace) {
+        apply_settings_changes(server, spiral_settings_back(st, &server->cfg));
+        return;
+    }
+    if (sym == XKB_KEY_Home) {
+        st->selected_rank = 0;
+        st->pointer_on_cell = false;
+        st->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_plus || sym == XKB_KEY_equal || sym == XKB_KEY_bracketright) {
+        apply_settings_changes(server, spiral_settings_step_rank(st, &server->cfg, rank, +1));
+        return;
+    }
+    if (sym == XKB_KEY_minus || sym == XKB_KEY_underscore || sym == XKB_KEY_bracketleft) {
+        apply_settings_changes(server, spiral_settings_step_rank(st, &server->cfg, rank, -1));
+        return;
+    }
+    if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+        int target = (int)(sym - XKB_KEY_1);
+        if (target < count) {
+            apply_settings_changes(server, spiral_settings_activate_rank(st, &server->cfg, target));
+        }
+        return;
+    }
+    if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_space) {
+        apply_settings_changes(server, spiral_settings_activate_rank(st, &server->cfg, rank));
+        return;
+    }
+}
+
+static void handle_app_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+    bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
+    bool alt = (mods & WLR_MODIFIER_ALT) != 0;
+    bool super = (mods & WLR_MODIFIER_LOGO) != 0;
+    struct spiral_app_state *app = &server->app;
+
+    if (app->input_mode != AINPUT_NONE) {
+        server->pending_g = false;
+        if (sym == XKB_KEY_Escape) {
+            if (app->input_mode == AINPUT_SEARCH) spiral_apps_clear_search(app, &server->cfg, &server->widgets);
+            else spiral_apps_cancel_input(app);
+            redraw(server);
+        } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
+            if (app->input_mode == AINPUT_SEARCH) {
+                if (app->selected_rank > 0 && app->selected_rank < app->cell_count) {
+                    app->input_mode = AINPUT_NONE;
+                    apply_app_result(server, spiral_apps_activate_rank(app, &server->cfg, &server->widgets, app->selected_rank));
+                } else {
+                    redraw(server);
+                }
+            } else {
+                apply_app_result(server, spiral_apps_commit_input(app, &server->cfg, &server->widgets));
+            }
+        } else if (app->input_mode == AINPUT_SEARCH && ctrl && (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+            app->selected_rank = 0;
+            app->active_is_keyboard = false;
+            redraw(server);
+        } else if (app->input_mode == AINPUT_SEARCH && ctrl && (sym == XKB_KEY_n || sym == XKB_KEY_N)) {
+            int next = spiral_step_rank(app->cell_count, app->selected_rank, +1);
+            if (next >= 0) {
+                app->selected_rank = next;
+                app->active_is_keyboard = (next > 0);
+            }
+            redraw(server);
+        } else if (app->input_mode == AINPUT_SEARCH &&
+                   (sym == XKB_KEY_Down || sym == XKB_KEY_Up || sym == XKB_KEY_Left || sym == XKB_KEY_Right)) {
+            int dr = (sym == XKB_KEY_Down) - (sym == XKB_KEY_Up);
+            int dc = (sym == XKB_KEY_Right) - (sym == XKB_KEY_Left);
+            app->input_mode = AINPUT_NONE;
+            int next = spiral_move_rank(&app->layout, app->cell_count, app->selected_rank, dr, dc);
+            if (next >= 0) {
+                app->selected_rank = next;
+                app->active_is_keyboard = true;
+            }
+            redraw(server);
+        } else if (sym == XKB_KEY_BackSpace) {
+            spiral_apps_input_backspace(app, &server->cfg, &server->widgets);
+            redraw(server);
+        } else if (!ctrl) {
+            char bytes[8];
+            int len = xkb_keysym_to_utf8(sym, bytes, sizeof(bytes)) - 1;
+            if (len > 0 && (unsigned char)bytes[0] >= 32 && bytes[0] != 127) {
+                spiral_apps_input_append(app, &server->cfg, &server->widgets, bytes);
+                redraw(server);
+            }
+        }
+        return;
+    }
+
+    if (ctrl && !alt && !super && app->search_query[0] != '\0' &&
+        (sym == XKB_KEY_p || sym == XKB_KEY_P)) {
+        app->input_mode = AINPUT_SEARCH;
+        app->selected_rank = 0;
+        app->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+
+    int count = app->cell_count;
+    int rank = app->selected_rank;
+    int next_rank = rank;
+    if (handle_spiral_nav_key(&app->layout, count, rank, &server->pending_g, mods, sym, &next_rank)) {
+        if (next_rank != rank) {
+            app->selected_rank = next_rank;
+            app->pointer_on_cell = false;
+            app->active_is_keyboard = true;
+            redraw(server);
+        }
+        return;
+    }
+
+    if (sym == XKB_KEY_slash) {
+        spiral_apps_begin_search(app);
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_Escape || sym == XKB_KEY_BackSpace) {
+        apply_app_result(server, spiral_apps_back(app, &server->cfg, &server->widgets));
+        return;
+    }
+    if (sym == XKB_KEY_Home) {
+        app->selected_rank = 0;
+        app->pointer_on_cell = false;
+        app->active_is_keyboard = false;
+        redraw(server);
+        return;
+    }
+    if (sym == XKB_KEY_plus || sym == XKB_KEY_equal || sym == XKB_KEY_bracketright) {
+        apply_app_result(server, spiral_apps_secondary_rank(app, &server->cfg, &server->widgets, rank, false));
+        return;
+    }
+    if (sym == XKB_KEY_minus || sym == XKB_KEY_underscore || sym == XKB_KEY_bracketleft ||
+        (!ctrl && !alt && !super && (sym == XKB_KEY_d || sym == XKB_KEY_D))) {
+        apply_app_result(server, spiral_apps_secondary_rank(app, &server->cfg, &server->widgets, rank, true));
+        return;
+    }
+    if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+        int target = (int)(sym - XKB_KEY_1);
+        if (target < count) {
+            apply_app_result(server, spiral_apps_activate_rank(app, &server->cfg, &server->widgets, target));
+        }
+        return;
+    }
+    if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+        (!ctrl && !alt && !super && sym == XKB_KEY_space)) {
+        apply_app_result(server, spiral_apps_activate_rank(app, &server->cfg, &server->widgets, rank));
+        return;
+    }
+}
+
+static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+    bool super = (mods & WLR_MODIFIER_LOGO) != 0;
+    bool alt = (mods & WLR_MODIFIER_ALT) != 0;
+    bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
+    bool shift = (mods & WLR_MODIFIER_SHIFT) != 0;
+
+    if (server->prompt_active) {
+        handle_prompt_key(server, sym);
+        return true;
+    }
+
+    /* Quit Spiral */
+    if ((super || alt) && shift && (sym == XKB_KEY_Q || sym == XKB_KEY_q)) {
+        server->quit_requested = true;
+        wl_display_terminate(server->wl_display);
+        return true;
+    }
+
+    /* Open / toggle Settings app (Ctrl+, / Alt+, / Super+,) */
+    if ((ctrl || alt || super) && sym == XKB_KEY_comma) {
+        if (server->settings_visible) show_home(server);
+        else show_settings(server);
+        return true;
+    }
+
+    /* Toggle Home spiral <-> focused app (closes Settings if open) */
+    if (((super || alt) && (sym == XKB_KEY_g || sym == XKB_KEY_G)) ||
+        (super && sym == XKB_KEY_space) ||
+        sym == XKB_KEY_F9) {
+        if (server->settings_visible || server->app_visible) {
+            show_home(server);
+        } else if (server->home_visible && server->focused && server->focused->mapped) {
+            focus_toplevel(server, server->focused);
+        } else {
+            show_home(server);
+        }
+        return true;
+    }
+
+    if (server->app_visible) {
+        handle_app_key(server, mods, sym);
+        return true;
+    }
+
+    if (server->settings_visible) {
+        handle_settings_key(server, mods, sym);
+        return true;
+    }
+
+    /* Close active app */
+    if ((super || alt) && (sym == XKB_KEY_c || sym == XKB_KEY_C) &&
+        !server->home_visible && server->focused) {
+        wlr_xdg_toplevel_send_close(server->focused->xdg_toplevel);
+        return true;
+    }
+
+    /* Cycle open apps */
+    if (alt && sym == XKB_KEY_Tab) {
+        cycle_toplevel(server);
+        return true;
+    }
+
+    /* Home-local shortcuts */
+    if (server->home_visible) {
+        if (server->search.active) {
+            handle_search_key(server, mods, sym);
+            return true;
+        }
+        int count = visible_count(server);
+        int rank = server->selected_rank;
+        int next_rank = rank;
+        if (handle_spiral_nav_key(&server->layout, count, rank, &server->pending_g,
+                                  mods, sym, &next_rank)) {
+            if (next_rank != rank) select_rank(server, next_rank, true);
+            return true;
+        }
+        if (sym == XKB_KEY_Escape || sym == XKB_KEY_Home) {
+            select_rank(server, 0, false);
+            return true;
+        }
+        if (sym == XKB_KEY_plus || sym == XKB_KEY_equal || sym == XKB_KEY_bracketright) {
+            change_max_cells(server, +1);
+            return true;
+        }
+        if (sym == XKB_KEY_minus || sym == XKB_KEY_underscore || sym == XKB_KEY_bracketleft) {
+            change_max_cells(server, -1);
+            return true;
+        }
+        if (!ctrl && !alt && !super && sym == XKB_KEY_slash) {
+            server->pending_g = false;
+            spiral_search_open(&server->search, &server->cfg, &server->settings);
+            redraw(server);
+            return true;
+        }
+        if (!ctrl && !alt && !super && sym == XKB_KEY_question) {
+            set_prompt(server, true);
+            return true;
+        }
+        if (sym == XKB_KEY_comma) {
+            show_settings(server);
+            return true;
+        }
+        if (shift && !ctrl && !alt && !super && (sym == XKB_KEY_L || sym == XKB_KEY_l)) {
+            if (server->cfg.llm.provider == LLM_PROVIDER_NONE) return true;
+            spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner,
+                                    &server->widgets, NULL);
+            server->last_llm_sync = time(NULL);
+            redraw(server);
+            return true;
+        }
+        if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+            rank = (int)(sym - XKB_KEY_1);
+            if (rank < count) activate_widget_cell(server, server->learner.ordered_indices[rank]);
+            return true;
+        }
+        if (rank < 0 || rank >= count) return false;
+        int idx = server->learner.ordered_indices[rank];
+        if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+            (!ctrl && !alt && !super && sym == XKB_KEY_space)) {
+            activate_widget_cell(server, idx);
+            return true;
+        }
+        bool pin = !ctrl && !alt && !super && (sym == XKB_KEY_p || sym == XKB_KEY_P);
+        if (pin || (!ctrl && !alt && !super && (sym == XKB_KEY_d || sym == XKB_KEY_D))) {
+            adjust_priority(server, idx, pin);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void handle_keyboard_modifiers(struct wl_listener *listener, void *data) {
+    struct spiral_keyboard *kb = wl_container_of(listener, kb, modifiers);
+    (void)data;
+    wlr_seat_set_keyboard(kb->server->seat, kb->wlr_keyboard);
+    wlr_seat_keyboard_notify_modifiers(kb->server->seat, &kb->wlr_keyboard->modifiers);
+}
+
+static void handle_keyboard_key(struct wl_listener *listener, void *data) {
+    struct spiral_keyboard *kb = wl_container_of(listener, kb, key);
+    struct spiral_server *server = kb->server;
+    struct wlr_keyboard_key_event *ev = data;
+
+    uint32_t keycode = ev->keycode + 8;
+    const xkb_keysym_t *syms;
+    int nsyms = xkb_state_key_get_syms(kb->wlr_keyboard->xkb_state, keycode, &syms);
+    uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
+
+    bool handled = false;
+    if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        note_user_activity(server);
+        for (int i = 0; i < nsyms; i++) {
+            if (handle_keybinding(server, mods, syms[i])) {
+                handled = true;
+                break;
+            }
+        }
+    }
+
+    if (!handled && !server->home_visible && !server->settings_visible && !server->app_visible) {
+        wlr_seat_set_keyboard(server->seat, kb->wlr_keyboard);
+        wlr_seat_keyboard_notify_key(server->seat, ev->time_msec, ev->keycode, ev->state);
+    }
+}
+
+static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
+    struct spiral_keyboard *kb = wl_container_of(listener, kb, destroy);
+    (void)data;
+    wl_list_remove(&kb->modifiers.link);
+    wl_list_remove(&kb->key.link);
+    wl_list_remove(&kb->destroy.link);
+    wl_list_remove(&kb->link);
+    free(kb);
+}
+
+static void handle_new_input(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, new_input);
+    struct wlr_input_device *dev = data;
+
+    if (dev->type == WLR_INPUT_DEVICE_POINTER) {
+        wlr_cursor_attach_input_device(server->cursor, dev);
+    } else if (dev->type == WLR_INPUT_DEVICE_KEYBOARD) {
+        struct wlr_keyboard *wlr_kb = wlr_keyboard_from_input_device(dev);
+        struct spiral_keyboard *kb = calloc(1, sizeof(*kb));
+        kb->server = server;
+        kb->wlr_keyboard = wlr_kb;
+
+        struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        wlr_keyboard_set_keymap(wlr_kb, keymap);
+        xkb_keymap_unref(keymap);
+        xkb_context_unref(ctx);
+        wlr_keyboard_set_repeat_info(wlr_kb, 25, 450);
+
+        kb->modifiers.notify = handle_keyboard_modifiers;
+        wl_signal_add(&wlr_kb->events.modifiers, &kb->modifiers);
+        kb->key.notify = handle_keyboard_key;
+        wl_signal_add(&wlr_kb->events.key, &kb->key);
+        kb->destroy.notify = handle_keyboard_destroy;
+        wl_signal_add(&dev->events.destroy, &kb->destroy);
+
+        wlr_seat_set_keyboard(server->seat, wlr_kb);
+        wl_list_insert(&server->keyboards, &kb->link);
+    }
+
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+    if (!wl_list_empty(&server->keyboards)) caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+    wlr_seat_set_capabilities(server->seat, caps);
+}
+
+static void handle_request_cursor(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, request_cursor);
+    struct wlr_seat_pointer_request_set_cursor_event *ev = data;
+    if (server->home_visible || server->settings_visible || server->app_visible) return;
+    if (server->seat->pointer_state.focused_client == ev->seat_client) {
+        wlr_cursor_set_surface(server->cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
+    }
+}
+
+static void handle_request_set_selection(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, request_set_selection);
+    struct wlr_seat_request_set_selection_event *ev = data;
+    wlr_seat_set_selection(server->seat, ev->source, ev->serial);
+}
+
+static void handle_toplevel_map(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, map);
+    struct spiral_server *server = tl->server;
+    (void)data;
+
+    tl->mapped = true;
+    if (tl->widget_idx < 0 && server->last_launched_widget >= 0 &&
+        difftime(time(NULL), server->last_launch_time) <= 15.0) {
+        tl->widget_idx = server->last_launched_widget;
+        server->last_launched_widget = -1;
+    }
+    focus_toplevel(server, tl);
+}
+
+static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, unmap);
+    struct spiral_server *server = tl->server;
+    (void)data;
+
+    tl->mapped = false;
+    if (server->focused == tl) {
+        record_focus_dwell(server, tl);
+        server->focused = NULL;
+        show_home(server);
+    } else {
+        redraw(server);
+    }
+}
+
+static void handle_toplevel_commit(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, commit);
+    (void)data;
+    if (tl->xdg_toplevel->base->initial_commit && tl->xdg_toplevel->base->initialized) {
+        struct wlr_xdg_toplevel_decoration_v1 *deco;
+        wl_list_for_each(deco, &tl->server->deco_mgr->decorations, link) {
+            if (deco->toplevel == tl->xdg_toplevel) {
+                wlr_xdg_toplevel_decoration_v1_set_mode(
+                    deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+            }
+        }
+        fit_toplevel_to_output(tl->server, tl);
+        wlr_xdg_surface_schedule_configure(tl->xdg_toplevel->base);
+    }
+}
+
+static void handle_toplevel_request_fullscreen(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, request_fullscreen);
+    (void)data;
+    fit_toplevel_to_output(tl->server, tl);
+}
+
+static void handle_toplevel_meta(struct wl_listener *listener, void *data) {
+    (void)listener;
+    (void)data;
+}
+
+static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, destroy);
+    struct spiral_server *server = tl->server;
+    (void)data;
+
+    if (server->focused == tl) {
+        record_focus_dwell(server, tl);
+        server->focused = NULL;
+    }
+    wl_list_remove(&tl->map.link);
+    wl_list_remove(&tl->unmap.link);
+    wl_list_remove(&tl->commit.link);
+    wl_list_remove(&tl->destroy.link);
+    wl_list_remove(&tl->request_fullscreen.link);
+    wl_list_remove(&tl->set_title.link);
+    wl_list_remove(&tl->set_app_id.link);
+    wl_list_remove(&tl->link);
+    free(tl);
+
+    if (!server->focused) {
+        show_home(server);
+    } else {
+        redraw(server);
+    }
+}
+
+static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, new_xdg_toplevel);
+    struct wlr_xdg_toplevel *xdg_tl = data;
+
+    struct spiral_toplevel *tl = calloc(1, sizeof(*tl));
+    tl->server = server;
+    tl->xdg_toplevel = xdg_tl;
+    tl->widget_idx = -1;
+    tl->scene_tree = wlr_scene_xdg_surface_create(server->app_tree, xdg_tl->base);
+    tl->scene_tree->node.data = tl;
+    xdg_tl->base->data = tl->scene_tree;
+
+    tl->map.notify = handle_toplevel_map;
+    wl_signal_add(&xdg_tl->base->surface->events.map, &tl->map);
+    tl->unmap.notify = handle_toplevel_unmap;
+    wl_signal_add(&xdg_tl->base->surface->events.unmap, &tl->unmap);
+    tl->commit.notify = handle_toplevel_commit;
+    wl_signal_add(&xdg_tl->base->surface->events.commit, &tl->commit);
+    tl->destroy.notify = handle_toplevel_destroy;
+    wl_signal_add(&xdg_tl->events.destroy, &tl->destroy);
+    tl->request_fullscreen.notify = handle_toplevel_request_fullscreen;
+    wl_signal_add(&xdg_tl->events.request_fullscreen, &tl->request_fullscreen);
+    tl->set_title.notify = handle_toplevel_meta;
+    wl_signal_add(&xdg_tl->events.set_title, &tl->set_title);
+    tl->set_app_id.notify = handle_toplevel_meta;
+    wl_signal_add(&xdg_tl->events.set_app_id, &tl->set_app_id);
+
+    wl_list_insert(&server->toplevels, &tl->link);
+}
+
+static void handle_new_xdg_popup(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_popup *popup = data;
+    struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(popup->parent);
+    if (!parent || !parent->data) return;
+    struct wlr_scene_tree *ptree = parent->data;
+    popup->base->data = wlr_scene_xdg_surface_create(ptree, popup->base);
+}
+
+struct spiral_decoration {
+    struct wlr_xdg_toplevel_decoration_v1 *deco;
+    struct wl_listener request_mode;
+    struct wl_listener destroy;
+};
+
+static void handle_decoration_request_mode(struct wl_listener *listener, void *data) {
+    struct spiral_decoration *sd = wl_container_of(listener, sd, request_mode);
+    (void)data;
+    if (sd->deco->toplevel->base->initialized) {
+        wlr_xdg_toplevel_decoration_v1_set_mode(
+            sd->deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+}
+
+static void handle_decoration_destroy(struct wl_listener *listener, void *data) {
+    struct spiral_decoration *sd = wl_container_of(listener, sd, destroy);
+    (void)data;
+    wl_list_remove(&sd->request_mode.link);
+    wl_list_remove(&sd->destroy.link);
+    free(sd);
+}
+
+static void handle_new_decoration(struct wl_listener *listener, void *data) {
+    (void)listener;
+    struct wlr_xdg_toplevel_decoration_v1 *deco = data;
+    struct spiral_decoration *sd = calloc(1, sizeof(*sd));
+    if (!sd) return;
+    sd->deco = deco;
+    sd->request_mode.notify = handle_decoration_request_mode;
+    wl_signal_add(&deco->events.request_mode, &sd->request_mode);
+    sd->destroy.notify = handle_decoration_destroy;
+    wl_signal_add(&deco->events.destroy, &sd->destroy);
+
+    if (deco->toplevel->base->initialized) {
+        wlr_xdg_toplevel_decoration_v1_set_mode(
+            deco, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    }
+}
+
+static void handle_output_frame(struct wl_listener *listener, void *data) {
+    struct spiral_output *out = wl_container_of(listener, out, frame);
+    struct spiral_server *server = out->server;
+    (void)data;
+
+    render_buffers_if_dirty(server);
+    wlr_scene_output_commit(out->scene_output, NULL);
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    wlr_scene_output_send_frame_done(out->scene_output, &now);
+}
+
+static void handle_output_request_state(struct wl_listener *listener, void *data) {
+    struct spiral_output *out = wl_container_of(listener, out, request_state);
+    struct wlr_output_event_request_state *ev = data;
+    wlr_output_commit_state(out->wlr_output, ev->state);
+
+    int w = 0, h = 0;
+    wlr_output_effective_resolution(out->wlr_output, &w, &h);
+    if (w > 0 && h > 0 && (w != out->width || h != out->height)) {
+        out->width = w;
+        out->height = h;
+        redraw(out->server);
+        if (out->server->focused) {
+            fit_toplevel_to_output(out->server, out->server->focused);
+        }
+    }
+}
+
+static void handle_output_destroy(struct wl_listener *listener, void *data) {
+    struct spiral_output *out = wl_container_of(listener, out, destroy);
+    (void)data;
+    wl_list_remove(&out->frame.link);
+    wl_list_remove(&out->request_state.link);
+    wl_list_remove(&out->destroy.link);
+    wl_list_remove(&out->link);
+    free(out);
+}
+
+static void handle_new_output(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, new_output);
+    struct wlr_output *wlr_output = data;
+
+    wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    struct wlr_output_mode *mode = wlr_output_preferred_mode(wlr_output);
+    if (mode) {
+        wlr_output_state_set_mode(&state, mode);
+    }
+    wlr_output_commit_state(wlr_output, &state);
+    wlr_output_state_finish(&state);
+
+    struct spiral_output *out = calloc(1, sizeof(*out));
+    out->server = server;
+    out->wlr_output = wlr_output;
+    wlr_output_effective_resolution(wlr_output, &out->width, &out->height);
+    if (out->width <= 0) out->width = 1280;
+    if (out->height <= 0) out->height = 800;
+
+    out->frame.notify = handle_output_frame;
+    wl_signal_add(&wlr_output->events.frame, &out->frame);
+    out->request_state.notify = handle_output_request_state;
+    wl_signal_add(&wlr_output->events.request_state, &out->request_state);
+    out->destroy.notify = handle_output_destroy;
+    wl_signal_add(&wlr_output->events.destroy, &out->destroy);
+
+    wl_list_insert(&server->outputs, &out->link);
+
+    struct wlr_output_layout_output *lout = wlr_output_layout_add_auto(server->output_layout, wlr_output);
+    out->scene_output = wlr_scene_output_create(server->scene, wlr_output);
+    wlr_scene_output_layout_add_output(server->scene_layout, lout, out->scene_output);
+
+    server->home_dirty = true;
+    if (server->settings_visible) server->settings_dirty = true;
+    if (server->app_visible) server->app_dirty = true;
+}
+
+static int handle_refresh_timer(void *data) {
+    struct spiral_server *server = data;
+
+    struct spiral_llm_response res;
+    if (spiral_llm_poll_result(&server->llm, &res)) {
+        server->widgets.llm_online = res.online;
+        safe_copy(server->widgets.ai_status, sizeof(server->widgets.ai_status), res.status);
+        if (res.ok) {
+            if (res.insight[0]) {
+                safe_copy(server->widgets.ai_insight, sizeof(server->widgets.ai_insight), res.insight);
+            }
+            const char *ids[SPIRAL_MAX_WIDGETS];
+            const char *hints[SPIRAL_MAX_WIDGETS];
+            for (size_t i = 0; i < res.count; i++) {
+                ids[i] = res.ids[i];
+                hints[i] = res.hints[i];
+            }
+            spiral_learner_apply_llm(&server->learner, &server->cfg,
+                                     ids, res.scores, hints, res.count, res.insight);
+        }
+        server->home_dirty = true;
+    }
+
+    time_t now = time(NULL);
+    if (!server->is_idle && server->last_input_ts > 0 &&
+        difftime(now, server->last_input_ts) >= SPIRAL_IDLE_THRESHOLD_SEC) {
+        int idle_sec = (int)difftime(now, server->last_input_ts);
+        server->is_idle = true;
+        server->idle_since = server->last_input_ts;
+        if (server->focused && !server->home_visible && !server->settings_visible && !server->app_visible) {
+            record_focus_dwell(server, server->focused);
+        }
+        spiral_learner_record_idle(&server->learner, true, idle_sec, now);
+    }
+    if (server->cfg.llm.provider != LLM_PROVIDER_NONE &&
+        server->cfg.llm.sync_interval_sec > 0 &&
+        !spiral_llm_is_busy(&server->llm) &&
+        difftime(now, server->last_llm_sync) >= server->cfg.llm.sync_interval_sec) {
+        spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner, &server->widgets, NULL);
+        server->last_llm_sync = now;
+    }
+
+    if (server->home_visible) {
+        /* Keep the current target steady during navigation and editing. */
+        if (server->active_is_keyboard || server->pointer_on_cell ||
+            server->selected_rank != 0 || server->prompt_active) {
+            refresh_widgets(server);
+        } else {
+            refresh_and_rank(server);
+        }
+    } else if (server->app_visible && server->app.input_mode == AINPUT_NONE &&
+               (server->app.kind == SPIRAL_APP_CLOCK || server->app.kind == SPIRAL_APP_SYSTEM ||
+                server->app.kind == SPIRAL_APP_NETWORK || server->app.kind == SPIRAL_APP_MEDIA)) {
+        refresh_widgets(server);
+        spiral_apps_refresh(&server->app, &server->cfg, &server->widgets);
+        redraw(server);
+    }
+
+    wl_event_source_timer_update(server->refresh_timer, 2000);
+    return 0;
+}
+
+static int handle_save_timer(void *data) {
+    struct spiral_server *server = data;
+    maybe_auto_add_apps(server, false);
+    if (server->learner.dirty) {
+        spiral_learner_save(&server->learner, server->cfg.state_path);
+    }
+    wl_event_source_timer_update(server->save_timer, 15000);
+    return 0;
+}
+
+int spiral_server_init(struct spiral_server *server,
+                       const char *config_path,
+                       int max_cells_override,
+                       const char *startup_cmd,
+                       bool open_settings,
+                       const char *initial_app) {
+    memset(server, 0, sizeof(*server));
+    enum spiral_app_kind start_app = spiral_app_kind_from_name(initial_app);
+    bool start_settings = open_settings || (initial_app && strcasecmp(initial_app, "settings") == 0);
+    server->home_visible = !start_settings && start_app == SPIRAL_APP_NONE;
+    server->home_dirty = true;
+    server->settings_visible = start_settings;
+    server->settings_dirty = start_settings;
+    server->app_visible = (!start_settings && start_app != SPIRAL_APP_NONE);
+    server->app_dirty = server->app_visible;
+    server->selected_rank = 0;
+    server->active_is_keyboard = false;
+    server->last_launched_widget = -1;
+    server->last_input_ts = time(NULL);
+    server->startup_cmd = startup_cmd;
+
+    spiral_config_init_defaults(&server->cfg);
+    spiral_config_load(&server->cfg, config_path);
+    if (max_cells_override > 0) {
+        server->cfg.max_cells = spiral_normalize_max_cells(max_cells_override);
+    }
+
+    spiral_widgets_init(&server->widgets);
+    spiral_learner_init(&server->learner, &server->cfg);
+    spiral_learner_load(&server->learner, server->cfg.state_path);
+    maybe_auto_add_apps(server, true);
+    refresh_and_rank(server);
+
+    spiral_settings_init(&server->settings, &server->cfg);
+    spiral_search_init(&server->search);
+    spiral_search_set_learner(&server->search, &server->learner);
+    server->settings.selected_rank = 0;
+    if (server->app_visible) {
+        spiral_apps_open(&server->app, start_app, &server->cfg, &server->widgets);
+    }
+
+    spiral_llm_init(&server->llm, &server->cfg.llm);
+
+    wlr_log_init(WLR_INFO, NULL);
+
+    server->wl_display = wl_display_create();
+    if (!server->wl_display) return -1;
+    server->event_loop = wl_display_get_event_loop(server->wl_display);
+
+    server->backend = wlr_backend_autocreate(server->event_loop, NULL);
+    if (!server->backend) return -1;
+
+    server->renderer = wlr_renderer_autocreate(server->backend);
+    if (!server->renderer) return -1;
+    wlr_renderer_init_wl_display(server->renderer, server->wl_display);
+
+    server->allocator = wlr_allocator_autocreate(server->backend, server->renderer);
+    if (!server->allocator) return -1;
+
+    wlr_compositor_create(server->wl_display, 5, server->renderer);
+    wlr_subcompositor_create(server->wl_display);
+    wlr_data_device_manager_create(server->wl_display);
+
+    server->output_layout = wlr_output_layout_create(server->wl_display);
+    wl_list_init(&server->outputs);
+    server->new_output.notify = handle_new_output;
+    wl_signal_add(&server->backend->events.new_output, &server->new_output);
+
+    server->scene = wlr_scene_create();
+    server->scene_layout = wlr_scene_attach_output_layout(server->scene, server->output_layout);
+    server->app_tree = wlr_scene_tree_create(&server->scene->tree);
+    server->overlay_tree = wlr_scene_tree_create(&server->scene->tree);
+
+    wl_list_init(&server->toplevels);
+    server->xdg_shell = wlr_xdg_shell_create(server->wl_display, 3);
+    server->new_xdg_toplevel.notify = handle_new_xdg_toplevel;
+    wl_signal_add(&server->xdg_shell->events.new_toplevel, &server->new_xdg_toplevel);
+    server->new_xdg_popup.notify = handle_new_xdg_popup;
+    wl_signal_add(&server->xdg_shell->events.new_popup, &server->new_xdg_popup);
+
+    server->deco_mgr = wlr_xdg_decoration_manager_v1_create(server->wl_display);
+    server->new_decoration.notify = handle_new_decoration;
+    wl_signal_add(&server->deco_mgr->events.new_toplevel_decoration, &server->new_decoration);
+
+    server->cursor = wlr_cursor_create();
+    wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
+    server->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
+    wlr_xcursor_manager_load(server->cursor_mgr, 1.0f);
+
+    server->cursor_motion.notify = handle_cursor_motion;
+    wl_signal_add(&server->cursor->events.motion, &server->cursor_motion);
+    server->cursor_motion_absolute.notify = handle_cursor_motion_absolute;
+    wl_signal_add(&server->cursor->events.motion_absolute, &server->cursor_motion_absolute);
+    server->cursor_button.notify = handle_cursor_button;
+    wl_signal_add(&server->cursor->events.button, &server->cursor_button);
+    server->cursor_axis.notify = handle_cursor_axis;
+    wl_signal_add(&server->cursor->events.axis, &server->cursor_axis);
+    server->cursor_frame.notify = handle_cursor_frame;
+    wl_signal_add(&server->cursor->events.frame, &server->cursor_frame);
+
+    wl_list_init(&server->keyboards);
+    server->seat = wlr_seat_create(server->wl_display, "seat0");
+    server->new_input.notify = handle_new_input;
+    wl_signal_add(&server->backend->events.new_input, &server->new_input);
+    server->request_cursor.notify = handle_request_cursor;
+    wl_signal_add(&server->seat->events.request_set_cursor, &server->request_cursor);
+    server->request_set_selection.notify = handle_request_set_selection;
+    wl_signal_add(&server->seat->events.request_set_selection, &server->request_set_selection);
+
+    const char *socket = wl_display_add_socket_auto(server->wl_display);
+    if (!socket) return -1;
+    safe_copy(server->socket_name, sizeof(server->socket_name), socket);
+    setenv("WAYLAND_DISPLAY", socket, 1);
+
+    server->refresh_timer = wl_event_loop_add_timer(server->event_loop, handle_refresh_timer, server);
+    wl_event_source_timer_update(server->refresh_timer, 2000);
+
+    server->save_timer = wl_event_loop_add_timer(server->event_loop, handle_save_timer, server);
+    wl_event_source_timer_update(server->save_timer, 15000);
+
+    return 0;
+}
+
+int spiral_server_run(struct spiral_server *server) {
+    if (!wlr_backend_start(server->backend)) {
+        fprintf(stderr, "spiral: failed to start wlroots backend\n");
+        return 1;
+    }
+
+    wlr_log(WLR_INFO, "Spiral (%d max cells) compositor running on WAYLAND_DISPLAY=%s",
+            server->cfg.max_cells, server->socket_name);
+
+    if (server->cfg.llm.provider != LLM_PROVIDER_NONE) {
+        spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner, &server->widgets, NULL);
+        server->last_llm_sync = time(NULL);
+    }
+
+    if (server->startup_cmd && server->startup_cmd[0]) {
+        spawn_command(server, server->startup_cmd);
+    }
+
+    wl_display_run(server->wl_display);
+    return 0;
+}
+
+void spiral_server_destroy(struct spiral_server *server) {
+    if (server->focused) {
+        record_focus_dwell(server, server->focused);
+    }
+    spiral_learner_save(&server->learner, server->cfg.state_path);
+    spiral_llm_destroy(&server->llm);
+    spiral_ui_clear_wallpaper_cache();
+
+    if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);
+    if (server->save_timer) wl_event_source_remove(server->save_timer);
+    if (server->wl_display) wl_display_destroy_clients(server->wl_display);
+    if (server->cursor) {
+        wl_list_remove(&server->cursor_motion.link);
+        wl_list_remove(&server->cursor_motion_absolute.link);
+        wl_list_remove(&server->cursor_button.link);
+        wl_list_remove(&server->cursor_axis.link);
+        wl_list_remove(&server->cursor_frame.link);
+        wlr_cursor_destroy(server->cursor);
+    }
+    if (server->cursor_mgr) wlr_xcursor_manager_destroy(server->cursor_mgr);
+    if (server->xdg_shell) {
+        wl_list_remove(&server->new_xdg_toplevel.link);
+        wl_list_remove(&server->new_xdg_popup.link);
+    }
+    if (server->deco_mgr) wl_list_remove(&server->new_decoration.link);
+    if (server->seat) {
+        wl_list_remove(&server->request_cursor.link);
+        wl_list_remove(&server->request_set_selection.link);
+        wl_list_remove(&server->new_input.link);
+    }
+    if (server->output_layout) wl_list_remove(&server->new_output.link);
+    if (server->scene) wlr_scene_node_destroy(&server->scene->tree.node);
+    if (server->wl_display) wl_display_destroy(server->wl_display);
+}
