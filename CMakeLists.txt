@@ -20,6 +20,7 @@ add_library(spiral_core STATIC
     src/spiral_llm.c
     src/spiral_settings.c
     src/spiral_apps.c
+    src/spiral_search.c
 )
 
 target_include_directories(spiral_core PUBLIC
