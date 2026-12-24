@@ -134,7 +134,11 @@ struct spiral_server {
     bool active_is_keyboard;
     bool pending_g;
     int last_launched_widget;
-    time_t last_launch_time;
+    struct wlr_xdg_activation_v1 *activation;
+    struct wl_listener request_activate;
+    char launch_token[128];
+    pid_t launch_session;
+    time_t launch_deadline;
     time_t last_llm_sync;
     time_t last_auto_add_scan;
     bool auto_add_dirty;

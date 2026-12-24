@@ -194,7 +194,8 @@ static void scan_home_files(struct spiral_universal_search *us) {
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL && us->file_count < SPIRAL_SEARCH_MAX_FILES) {
         if (ent->d_name[0] == '.') continue;
-        char full[SPIRAL_STR_LONG + 260];
+        if (strlen(ent->d_name) >= sizeof(us->files[0].name) || strpbrk(ent->d_name, "\r\n")) continue;
+        char full[SPIRAL_STR_LONG];
         int n = snprintf(full, sizeof(full), "%s/%s", home, ent->d_name);
         if (n < 0 || (size_t)n >= sizeof(full)) continue;
         struct stat st;
@@ -339,7 +340,11 @@ static void rebuild_results(struct spiral_universal_search *us,
             it->kind = USEARCH_FILE;
             it->value = (int)i;
             it->is_dir = fe->is_dir;
-            snprintf(it->target, sizeof(it->target), "%.340s/%.160s", us->files_home, fe->name);
+            int len = snprintf(it->target, sizeof(it->target), "%s/%s", us->files_home, fe->name);
+            if (len < 0 || (size_t)len >= sizeof(it->target)) {
+                mcount--;
+                continue;
+            }
             bool is_img = !fe->is_dir && spiral_is_image_file(fe->name);
             bool is_vid = !fe->is_dir && spiral_is_video_file(fe->name);
             bool has_text = false;

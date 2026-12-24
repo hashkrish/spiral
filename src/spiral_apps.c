@@ -81,6 +81,38 @@ static bool matches_query(const char *a, const char *b, const char *query) {
     return true;
 }
 
+/* Split in place. Quotes group arguments, shell expansions are never evaluated. */
+bool spiral_parse_argv(char *command, char **argv, size_t capacity) {
+    char *src = command, *dst = command;
+    size_t count = 0;
+    while (*src) {
+        while (isspace((unsigned char)*src)) src++;
+        if (!*src) break;
+        if (count + 1 >= capacity) return false;
+        argv[count++] = dst;
+        char quote = 0;
+        while (*src) {
+            char c = *src++;
+            if (!quote && isspace((unsigned char)c)) break;
+            if (quote && c == quote) {
+                quote = 0;
+            } else if (!quote && (c == '\'' || c == '"')) {
+                quote = c;
+            } else if (c == '\\' && quote != '\'') {
+                if (!*src) return false;
+                *dst++ = *src++;
+            } else {
+                *dst++ = c;
+            }
+        }
+        if (quote) return false;
+        *dst++ = '\0';
+    }
+    if (!count || !argv[0][0]) return false;
+    argv[count] = NULL;
+    return true;
+}
+
 void spiral_shell_quote(const char *in, char *out, size_t cap) {
     if (!out || cap < 3) return;
     size_t pos = 0;
@@ -259,6 +291,11 @@ static int cmp_file_entry(const void *a, const void *b) {
     return strcasecmp(fa->name, fb->name);
 }
 
+static bool file_path(const struct spiral_app_state *app, const char *name, char *path, size_t cap) {
+    int n = snprintf(path, cap, "%s/%s", !strcmp(app->files_cwd, "/") ? "" : app->files_cwd, name);
+    return n >= 0 && (size_t)n < cap && !strpbrk(path, "\r\n");
+}
+
 static void scan_files(struct spiral_app_state *app) {
     app->file_count = 0;
     DIR *d = opendir(app->files_cwd);
@@ -268,8 +305,8 @@ static void scan_files(struct spiral_app_state *app) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (!app->files_show_hidden && ent->d_name[0] == '.') continue;
         char full[SPIRAL_STR_LONG];
-        snprintf(full, sizeof(full), "%s/%s",
-                 strcmp(app->files_cwd, "/") == 0 ? "" : app->files_cwd, ent->d_name);
+        if (strlen(ent->d_name) >= sizeof(app->files[0].name) ||
+            !file_path(app, ent->d_name, full, sizeof(full))) continue;
         struct stat st;
         bool is_dir = (stat(full, &st) == 0 && S_ISDIR(st.st_mode));
         struct spiral_file_entry *fe = &app->files[app->file_count++];
@@ -775,8 +812,7 @@ static void build_cells(struct spiral_app_state *app,
             if (is_img) shown_imgs++;
             if (app->cell_count < SPIRAL_MAX_CELLS - (filtering ? 0 : 1)) {
                 char full[SPIRAL_STR_LONG];
-                snprintf(full, sizeof(full), "%.340s/%.160s",
-                         strcmp(app->files_cwd, "/") == 0 ? "" : app->files_cwd, fe->name);
+                if (!file_path(app, fe->name, full, sizeof(full))) continue;
                 char snippet[192] = "";
                 bool has_text = false;
                 if (!fe->is_dir && !is_img && !is_vid && !pick) {
@@ -1334,18 +1370,15 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
     }
 
     if (cell.kind == ACELL_BOOKMARK && cell.value >= 0 && (size_t)cell.value < app->line_count) {
-        char quoted[SPIRAL_STR_LONG];
-        spiral_shell_quote(app->lines[cell.value], quoted, sizeof(quoted));
-        snprintf(res.exec_cmd, sizeof(res.exec_cmd), "xdg-open %.502s", quoted);
-        res.flags |= APP_RES_EXEC;
+        safe_copy(res.exec_cmd, sizeof(res.exec_cmd), app->lines[cell.value]);
+        res.flags |= APP_RES_EXEC | APP_RES_OPEN;
         return res;
     }
 
     if (cell.kind == ACELL_FILE && cell.value >= 0 && (size_t)cell.value < app->file_count) {
         const struct spiral_file_entry *fe = &app->files[cell.value];
         char full[SPIRAL_STR_LONG];
-        snprintf(full, sizeof(full), "%s/%s",
-                 strcmp(app->files_cwd, "/") == 0 ? "" : app->files_cwd, fe->name);
+        if (!file_path(app, fe->name, full, sizeof(full))) return res;
         if (fe->is_dir) {
             safe_copy(app->files_cwd, sizeof(app->files_cwd), full);
             app->search_query[0] = '\0';
@@ -1358,10 +1391,8 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
             spiral_config_save(cfg, NULL);
             res.flags |= APP_RES_CONFIG_CHANGED | APP_RES_CLOSE;
         } else {
-            char quoted[SPIRAL_STR_LONG];
-            spiral_shell_quote(full, quoted, sizeof(quoted));
-            snprintf(res.exec_cmd, sizeof(res.exec_cmd), "xdg-open %.502s", quoted);
-            res.flags |= APP_RES_EXEC;
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), full);
+            res.flags |= APP_RES_EXEC | APP_RES_OPEN;
         }
         return res;
     }
@@ -1560,9 +1591,9 @@ struct spiral_app_result spiral_apps_secondary_rank(struct spiral_app_state *app
                cell.value >= 0 && (size_t)cell.value < app->file_count &&
                !app->files[cell.value].is_dir &&
                is_image_filename(app->files[cell.value].name)) {
-        snprintf(cfg->theme.wallpaper_path, sizeof(cfg->theme.wallpaper_path), "%s/%s",
-                 strcmp(app->files_cwd, "/") == 0 ? "" : app->files_cwd,
-                 app->files[cell.value].name);
+        char full[SPIRAL_STR_LONG];
+        if (!file_path(app, app->files[cell.value].name, full, sizeof(full))) return res;
+        safe_copy(cfg->theme.wallpaper_path, sizeof(cfg->theme.wallpaper_path), full);
         spiral_config_save(cfg, NULL);
         res.flags |= APP_RES_CONFIG_CHANGED;
     }

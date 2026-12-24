@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "spiral_config.h"
+#include "spiral_apps.h"
 #include <fcntl.h>
 #include <pwd.h>
 #include "spiral_layout.h"
@@ -262,7 +263,7 @@ static void pick_terminal(char *out, size_t cap, char *app_id_out, size_t id_cap
         copy_str(out, cap, "kitty");
         copy_str(app_id_out, id_cap, "kitty");
     } else {
-        copy_str(out, cap, "foot || alacritty || xterm");
+        copy_str(out, cap, has_exe("xterm") ? "xterm" : "foot");
         copy_str(app_id_out, id_cap, "foot");
     }
 }
@@ -284,8 +285,18 @@ static void add_default_widget(struct spiral_config *cfg,
     copy_str(w->accent_hex, sizeof(w->accent_hex), accent);
     copy_str(w->app_cmd, sizeof(w->app_cmd), cmd);
     copy_str(w->app_id, sizeof(w->app_id), app_id);
+    w->app_id[strcspn(w->app_id, "\r\n")] = '\0';
     w->kind = kind;
     w->enabled = true;
+}
+
+/* A path is a positional argument, never part of the script. */
+static void terminal_script(char *out, size_t cap, const char *term,
+                            const char *script, const char *path) {
+    char quoted[SPIRAL_STR_LONG * 4 + 8];
+    spiral_shell_quote(path, quoted, sizeof(quoted));
+    int n = snprintf(out, cap, "%s -e sh -c '%s' spiral %s", term, script, quoted);
+    if (!path[0] || n < 0 || (size_t)n >= cap) out[0] = '\0';
 }
 
 void spiral_config_init_defaults(struct spiral_config *cfg) {
@@ -347,8 +358,9 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     snprintf(cmd_buf, sizeof(cmd_buf), "%s -e sh -c 'command -v btop >/dev/null && exec btop || exec top'", term);
     add_default_widget(cfg, "system", "System", "SY", WIDGET_SYSTEM, "#8cb6ff", cmd_buf, term_id);
 
-    snprintf(cmd_buf, sizeof(cmd_buf), "%s -e sh -c 'mkdir -p \"$(dirname \"%s\")\"; touch \"%s\"; exec ${EDITOR:-nvim} \"%s\"'",
-             term, cfg->notes_path, cfg->notes_path, cfg->notes_path);
+    terminal_script(cmd_buf, sizeof(cmd_buf), term,
+                    "umask 077; mkdir -p \"$(dirname \"$1\")\"; touch \"$1\"; exec ${EDITOR:-nvim} \"$1\"",
+                    cfg->notes_path);
     add_default_widget(cfg, "notes", "Notes", "NT", WIDGET_NOTES, "#ffca79", cmd_buf, "nvim");
 
     add_default_widget(cfg, "terminal", "Terminal", ">_", WIDGET_TERMINAL, "#89d2ff", term, term_id);
@@ -367,8 +379,9 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     snprintf(cmd_buf, sizeof(cmd_buf), "%s -e sh -c 'echo Spiral App Launcher; ls /usr/share/applications | head -n 30; read -r _'", term);
     add_default_widget(cfg, "launcher", "Apps", "AP", WIDGET_LAUNCHER, "#f4a6cb", cmd_buf, term_id);
 
-    snprintf(cmd_buf, sizeof(cmd_buf), "%s -e sh -c 'cat \"%s\" 2>/dev/null || echo Offline weather cache empty; read -r _'",
-             term, cfg->weather_cache_path);
+    terminal_script(cmd_buf, sizeof(cmd_buf), term,
+                    "cat \"$1\" 2>/dev/null || echo Offline weather cache empty; read -r _",
+                    cfg->weather_cache_path);
     add_default_widget(cfg, "weather", "Weather", "WX", WIDGET_WEATHER, "#7ee787", cmd_buf, term_id);
 
     add_default_widget(cfg, "ai", "Spiral AI", "AI", WIDGET_AI, "#bba4ff", term, term_id);
@@ -447,6 +460,7 @@ bool spiral_config_add_auto_widget(struct spiral_config *cfg,
     copy_str(w->icon_name, sizeof(w->icon_name), icon_name);
     copy_str(w->app_cmd, sizeof(w->app_cmd), app_cmd);
     copy_str(w->app_id, sizeof(w->app_id), app_id);
+    w->app_id[strcspn(w->app_id, "\r\n")] = '\0';
     copy_str(w->accent_hex, sizeof(w->accent_hex), accent);
     w->kind = WIDGET_CUSTOM;
     w->auto_added = true;

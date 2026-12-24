@@ -154,6 +154,12 @@ ollama pull qwen2.5:0.5b
 
 With `provider = ollama`, press **Shift+L** on Home to refresh priorities, or press **?**, type `music and web`, and press **Enter**. The [example configuration](config/spiral.conf.example) also covers OpenAI-compatible endpoints, refresh intervals, and the weight given to model rankings.
 
+## Launching apps and handling files
+
+Spiral gives each launch a single focus request that expires after ten seconds or another key or button press. A window must belong to the launched session or present the launch token. Settings and active editors keep focus. Use **Alt+Tab** to switch to a background window.
+
+Installed apps and automatically added widgets launch with separate arguments. Files and bookmarks go to `xdg-open` as one argument. Only use trusted commands for `--startup` and manually created custom widgets, which run through the shell.
+
 ## Local files
 
 Spiral creates private directories with mode 0700 and saves configuration, notes, bookmarks and the database with mode 0600. The optional API key is stored in plaintext in the configuration file. Keep copies and backups private.

@@ -31,7 +31,8 @@ enum spiral_app_result_flags {
     APP_RES_CLOSE          = 1 << 0,
     APP_RES_EXEC           = 1 << 1,
     APP_RES_CONFIG_CHANGED = 1 << 2,
-    APP_RES_REFRESH_SYS    = 1 << 3
+    APP_RES_REFRESH_SYS    = 1 << 3,
+    APP_RES_OPEN           = 1 << 4
 };
 
 struct spiral_app_result {
@@ -182,6 +183,7 @@ struct spiral_app_result spiral_apps_secondary_rank(struct spiral_app_state *app
                                                     bool remove_action);
 
 /* Exported for testing & reuse. */
+bool spiral_parse_argv(char *command, char **argv, size_t capacity);
 void spiral_shell_quote(const char *in, char *out, size_t cap);
 bool spiral_is_image_file(const char *name);
 bool spiral_is_video_file(const char *name);

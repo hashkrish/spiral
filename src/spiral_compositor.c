@@ -1,3 +1,7 @@
+#define _GNU_SOURCE
+#include <spawn.h>
+#include <sys/wait.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #include "spiral_compositor.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
@@ -252,7 +256,69 @@ static void show_wallpaper_picker(struct spiral_server *server) {
     redraw(server);
 }
 
-static void spawn_command(struct spiral_server *server, const char *cmd);
+enum launch_kind { LAUNCH_ARGV, LAUNCH_OPEN, LAUNCH_SHELL };
+
+static time_t monotonic_seconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+static void spawn_command(struct spiral_server *server, const char *cmd,
+                          enum launch_kind kind, int widget) {
+    if (!cmd || !cmd[0]) return;
+    char buf[SPIRAL_STR_LONG];
+    char *argv[128] = {0};
+    if (kind == LAUNCH_OPEN) {
+        if (*cmd == '-') return;
+        argv[0] = "xdg-open";
+        argv[1] = (char *)cmd;
+    } else if (kind == LAUNCH_SHELL) {
+        argv[0] = "/bin/sh";
+        argv[1] = "-c";
+        argv[2] = (char *)cmd;
+    } else {
+        if (strlen(cmd) >= sizeof(buf)) return;
+        safe_copy(buf, sizeof(buf), cmd);
+        if (!spiral_parse_argv(buf, argv, 128)) return;
+    }
+
+    /* Scope the one-shot grant to the child session or its forwarded token. */
+    server->launch_session = 0;
+    struct wlr_xdg_activation_token_v1 *token = wlr_xdg_activation_token_v1_create(server->activation);
+    if (!token) return;
+    safe_copy(server->launch_token, sizeof(server->launch_token),
+              wlr_xdg_activation_token_v1_get_name(token));
+    char token_env[160];
+    snprintf(token_env, sizeof(token_env), "XDG_ACTIVATION_TOKEN=%s", server->launch_token);
+    size_t n = 0;
+    while (environ[n]) n++;
+    char **env = calloc(n + 3, sizeof(*env));
+    if (!env) return;
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (!strncmp(environ[i], "XDG_ACTIVATION_TOKEN=", 21) ||
+            !strncmp(environ[i], "DISPLAY=", 8) ||
+            !strncmp(environ[i], "XDG_SESSION_TYPE=", 17)) continue;
+        env[j++] = environ[i];
+    }
+    env[j++] = token_env;
+    env[j] = "XDG_SESSION_TYPE=wayland";
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init(&attr) == 0) {
+        pid_t pid;
+        if (!posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID) &&
+            !posix_spawnp(&pid, argv[0], NULL, &attr, argv, env)) {
+            server->launch_session = pid;
+            server->last_launched_widget = widget;
+            server->launch_deadline = monotonic_seconds() + 10;
+        } else {
+            wlr_log(WLR_ERROR, "Application launch failed");
+        }
+        posix_spawnattr_destroy(&attr);
+    }
+    free(env);
+}
 
 static void apply_app_result(struct spiral_server *server, struct spiral_app_result res) {
     if (res.flags & APP_RES_CONFIG_CHANGED) {
@@ -269,7 +335,7 @@ static void apply_app_result(struct spiral_server *server, struct spiral_app_res
                                                 res.exec_cmd, app_label, -1, time(NULL));
             server->auto_add_dirty = true;
         }
-        spawn_command(server, res.exec_cmd);
+        spawn_command(server, res.exec_cmd, res.flags & APP_RES_OPEN ? LAUNCH_OPEN : LAUNCH_ARGV, -1);
     }
     if (res.flags & APP_RES_CLOSE) {
         bool back_to_settings = server->app_return_to_settings;
@@ -367,21 +433,6 @@ static void focus_toplevel(struct spiral_server *server, struct spiral_toplevel 
     redraw(server);
 }
 
-static void spawn_command(struct spiral_server *server, const char *cmd) {
-    if (!cmd || !cmd[0]) return;
-    pid_t pid = fork();
-    if (pid == 0) {
-        setsid();
-        if (server->socket_name[0]) {
-            setenv("WAYLAND_DISPLAY", server->socket_name, 1);
-            setenv("XDG_SESSION_TYPE", "wayland", 1);
-            unsetenv("DISPLAY");
-        }
-        execl("/bin/sh", "/bin/sh", "-c", cmd, (char *)NULL);
-        _exit(127);
-    }
-}
-
 static void activate_widget_cell(struct spiral_server *server, int widget_idx) {
     if (widget_idx < 0 || (size_t)widget_idx >= server->cfg.widget_count) return;
     time_t now = time(NULL);
@@ -416,9 +467,8 @@ static void activate_widget_cell(struct spiral_server *server, int widget_idx) {
         wlr_log(WLR_INFO, "No app_cmd set for %s", w->title);
         return;
     }
-    server->last_launched_widget = widget_idx;
-    server->last_launch_time = now;
-    spawn_command(server, w->app_cmd);
+    bool custom = w->kind == WIDGET_CUSTOM && !w->auto_added;
+    spawn_command(server, w->app_cmd, custom ? LAUNCH_SHELL : LAUNCH_ARGV, widget_idx);
 }
 
 static void render_buffers_if_dirty(struct spiral_server *server) {
@@ -675,7 +725,7 @@ static void activate_search_rank(struct spiral_server *server, int rank) {
     case USEARCH_APP:
         if (item.target[0]) {
             server->auto_add_dirty = true;
-            spawn_command(server, item.target);
+            spawn_command(server, item.target, LAUNCH_ARGV, -1);
         }
         break;
     case USEARCH_SETTING:
@@ -703,11 +753,7 @@ static void activate_search_rank(struct spiral_server *server, int rank) {
         break;
     case USEARCH_BOOKMARK:
         if (item.target[0]) {
-            char q[SPIRAL_STR_LONG * 2];
-            char cmd[SPIRAL_STR_LONG * 2 + 32];
-            spiral_shell_quote(item.target, q, sizeof(q));
-            snprintf(cmd, sizeof(cmd), "xdg-open %s", q);
-            spawn_command(server, cmd);
+            spawn_command(server, item.target, LAUNCH_OPEN, -1);
         }
         break;
     case USEARCH_FILE:
@@ -719,11 +765,7 @@ static void activate_search_rank(struct spiral_server *server, int rank) {
             }
             redraw(server);
         } else if (item.target[0]) {
-            char q[SPIRAL_STR_LONG * 2];
-            char cmd[SPIRAL_STR_LONG * 2 + 32];
-            spiral_shell_quote(item.target, q, sizeof(q));
-            snprintf(cmd, sizeof(cmd), "xdg-open %s", q);
-            spawn_command(server, cmd);
+            spawn_command(server, item.target, LAUNCH_OPEN, -1);
         }
         break;
     default:
@@ -845,6 +887,7 @@ static void handle_search_key(struct spiral_server *server, uint32_t mods, xkb_k
 static void handle_cursor_button(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_button);
     struct wlr_pointer_button_event *ev = data;
+    if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED) server->launch_session = 0;
     note_user_activity(server);
 
     if (server->app_visible) {
@@ -1011,16 +1054,18 @@ static void handle_cursor_frame(struct wl_listener *listener, void *data) {
 
 static void cycle_toplevel(struct spiral_server *server) {
     if (wl_list_empty(&server->toplevels)) return;
-    struct spiral_toplevel *start = server->focused;
-    struct spiral_toplevel *tl = NULL;
-    if (start && start->link.next != &server->toplevels) {
-        tl = wl_container_of(start->link.next, tl, link);
-    } else {
-        tl = wl_container_of(server->toplevels.next, tl, link);
-    }
-    if (tl && tl->mapped) {
-        focus_toplevel(server, tl);
-    }
+    struct wl_list *head = &server->toplevels;
+    struct wl_list *start = server->focused ? &server->focused->link : head;
+    struct wl_list *node = start;
+    do {
+        node = node->next;
+        if (node == head) continue;
+        struct spiral_toplevel *tl = wl_container_of(node, tl, link);
+        if (tl->mapped) {
+            focus_toplevel(server, tl);
+            return;
+        }
+    } while (node != start);
 }
 
 static void handle_prompt_key(struct spiral_server *server, xkb_keysym_t sym) {
@@ -1531,6 +1576,7 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
 
     bool handled = false;
     if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        server->launch_session = 0;
         note_user_activity(server);
         for (int i = 0; i < nsyms; i++) {
             if (handle_keybinding(server, mods, syms[i])) {
@@ -1606,18 +1652,41 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
     wlr_seat_set_selection(server->seat, ev->source, ev->serial);
 }
 
+static bool grant_focus(struct spiral_server *server, struct spiral_toplevel *tl) {
+    if (!server->launch_session || monotonic_seconds() >= server->launch_deadline ||
+        server->settings_visible || server->prompt_active || server->search.active ||
+        (server->app_visible && server->app.input_mode != AINPUT_NONE)) return false;
+    server->launch_session = 0;
+    if (server->last_launched_widget >= 0) tl->widget_idx = server->last_launched_widget;
+    focus_toplevel(server, tl);
+    return true;
+}
+
+static void handle_request_activate(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, request_activate);
+    struct wlr_xdg_activation_v1_request_activate_event *ev = data;
+    if (!server->launch_session ||
+        strcmp(server->launch_token, wlr_xdg_activation_token_v1_get_name(ev->token))) return;
+    struct spiral_toplevel *tl;
+    wl_list_for_each(tl, &server->toplevels, link) {
+        if (tl->mapped && tl->xdg_toplevel->base->surface == ev->surface) {
+            grant_focus(server, tl);
+            return;
+        }
+    }
+}
+
 static void handle_toplevel_map(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, map);
     struct spiral_server *server = tl->server;
     (void)data;
 
     tl->mapped = true;
-    if (tl->widget_idx < 0 && server->last_launched_widget >= 0 &&
-        difftime(time(NULL), server->last_launch_time) <= 15.0) {
-        tl->widget_idx = server->last_launched_widget;
-        server->last_launched_widget = -1;
-    }
-    focus_toplevel(server, tl);
+    pid_t pid = 0;
+    wl_client_get_credentials(wl_resource_get_client(tl->xdg_toplevel->resource), &pid, NULL, NULL);
+    if (server->launch_session && pid > 0 && getsid(pid) == server->launch_session &&
+        grant_focus(server, tl)) return;
+    update_scene_visibility(server);
 }
 
 static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
@@ -1629,7 +1698,7 @@ static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
     if (server->focused == tl) {
         record_focus_dwell(server, tl);
         server->focused = NULL;
-        show_home(server);
+        if (!server->home_visible && !server->settings_visible && !server->app_visible) show_home(server);
     } else {
         redraw(server);
     }
@@ -1681,7 +1750,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&tl->link);
     free(tl);
 
-    if (!server->focused) {
+    if (!server->focused && !server->home_visible && !server->settings_visible && !server->app_visible) {
         show_home(server);
     } else {
         redraw(server);
@@ -1994,6 +2063,12 @@ int spiral_server_init(struct spiral_server *server,
     server->overlay_tree = wlr_scene_tree_create(&server->scene->tree);
 
     wl_list_init(&server->toplevels);
+    server->activation = wlr_xdg_activation_v1_create(server->wl_display);
+    if (!server->activation) return -1;
+    server->activation->token_timeout_msec = 10000;
+    server->request_activate.notify = handle_request_activate;
+    wl_signal_add(&server->activation->events.request_activate, &server->request_activate);
+
     server->xdg_shell = wlr_xdg_shell_create(server->wl_display, 3);
     server->new_xdg_toplevel.notify = handle_new_xdg_toplevel;
     wl_signal_add(&server->xdg_shell->events.new_toplevel, &server->new_xdg_toplevel);
@@ -2058,7 +2133,7 @@ int spiral_server_run(struct spiral_server *server) {
     }
 
     if (server->startup_cmd && server->startup_cmd[0]) {
-        spawn_command(server, server->startup_cmd);
+        spawn_command(server, server->startup_cmd, LAUNCH_SHELL, -1);
     }
 
     wl_display_run(server->wl_display);
@@ -2085,6 +2160,7 @@ void spiral_server_destroy(struct spiral_server *server) {
         wlr_cursor_destroy(server->cursor);
     }
     if (server->cursor_mgr) wlr_xcursor_manager_destroy(server->cursor_mgr);
+    if (server->activation) wl_list_remove(&server->request_activate.link);
     if (server->xdg_shell) {
         wl_list_remove(&server->new_xdg_toplevel.link);
         wl_list_remove(&server->new_xdg_popup.link);

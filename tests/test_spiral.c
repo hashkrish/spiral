@@ -723,7 +723,7 @@ static void test_design_system_essential_apps(void) {
     spiral_apps_commit_input(&app, &cfg, &store);
     assert(app.line_count == 1);
     struct spiral_app_result bres = spiral_apps_activate_rank(&app, &cfg, &store, 3);
-    assert((bres.flags & APP_RES_EXEC) != 0 && strstr(bres.exec_cmd, "'https://example.com'") != NULL);
+    assert((bres.flags & APP_RES_EXEC) != 0 && (bres.flags & APP_RES_OPEN) && !strcmp(bres.exec_cmd, "https://example.com"));
     spiral_apps_secondary_rank(&app, &cfg, &store, 3, true);
     assert(app.line_count == 0);
 
@@ -1065,6 +1065,16 @@ static void test_security_boundaries(void) {
         .net_ip = "private-ip", .media_title = "private-media", .weather_summary = "private-weather"}};
     spiral_widgets_format_context(&widgets, buf, sizeof(buf));
     assert(!strstr(buf, "private-"));
+
+    char cmd[] = "app \"two words\" '$HOME' a\\ b ; *";
+    char *argv[8];
+    assert(spiral_parse_argv(cmd, argv, 8));
+    assert(!strcmp(argv[1], "two words") && !strcmp(argv[2], "$HOME"));
+    assert(!strcmp(argv[3], "a b") && !strcmp(argv[4], ";") && !strcmp(argv[5], "*") && !argv[6]);
+    char broken[] = "app 'unfinished";
+    char long_cmd[] = "app a b";
+    assert(!spiral_parse_argv(broken, argv, 8));
+    assert(!spiral_parse_argv(long_cmd, argv, 3));
 
     char dir[] = "/tmp/spiral-private-XXXXXX";
     assert(mkdtemp(dir));
