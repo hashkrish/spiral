@@ -1,93 +1,163 @@
 # Spiral
 
-Spiral is a Linux Wayland window manager built on `wlroots-0.20`. Open a widget with a click or its number key. Press **F9** to return to the Home spiral.
+Spiral is a Wayland compositor for Linux built on `wlroots-0.20`. It arranges apps and widgets in a spiral, with the highest-priority tile at the center. Spiral learns from what you use, the time of day, and system conditions. Ranking works locally without a model server.
 
 ![Nine Home tiles spiral counterclockwise from Terminal in the center, starting with Clock on the right](docs/preview.png)
 
-The filled center tile has the highest priority. The priority order runs counterclockwise from the center, starting to the right. Enable `show_numbers = true` (or **Settings → General → Numbers**) to display `1`–`9` keycaps on tiles. The outline follows your selection. A dot marks a running app, a pin marks a priority boost, and a down arrow marks a demotion.
+## Build and run
 
-Spiral learns locally from app use, time of day, and system conditions. On the Home spiral, press **/** for **universal search** (widgets, installed apps, settings, notes, bookmarks, and `$HOME` files) or **?** for an **AI prompt** such as “plan my tasks” or “music and web”. Both inputs wrap cleanly inside the center cell. If configured, Spiral also sends context and prompts to your model endpoint. Set `provider = none` for local ranking alone.
+You'll need a C11 compiler, CMake 3.16 or newer, `pkg-config`, POSIX threads, `wayland-scanner`, and `wayland-protocols`. Install the development files for these libraries, listed by their `pkg-config` names.
 
-## Included essential apps (Spiral Design System)
+- **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`
+- **Rendering** — `cairo`, `pangocairo`, `pixman-1`
+- **Data and networking** — `sqlite3`, `json-c`, `libcurl`
 
-Every built-in view shares the `spiral_ds.h` tokens and `spiral_ui` Cairo/Pango renderer library — continuous counter-clockwise Archimedean spiral placement (`r(θ) = r1 + b·θ`, `x = cx + r·cos(θ)`, `y = cy - r·sin(θ)`) with center-cell `/` search (hiding mismatches), geometry-aware Vim motions, `Ctrl+n`/`Ctrl+p`, `Space`/`Enter`, live themes, opt-in keycaps, and fixed `cell_size` / `cell_gap` / `cell_shrink` / `cell_shape` support:
+Optional extras include `gdk-pixbuf-2.0` at build time for image formats beyond PNG and `ffmpegthumbnailer` at runtime for video thumbnails.
 
-- **Clock** (9 cells): live time, seconds/day/week, stopwatch start/pause/reset, UTC, timezone, calendar launch.
-- **System** (9 cells): live CPU, memory, battery/AC, and root disk meters, uptime, kernel, and `btop`/`top` launch.
-- **Notes**: tasks persisted to `~/.config/spiral/notes.txt` (add/edit in center cell, toggle done with `+`/right-click, delete with `d`/middle-click, `/` filter).
-- **Media** (9 cells): track status, Play/Pause, Next, Previous, Vol `+`/`-`, Mute (`playerctl` / `wpctl`).
-- **Network** (9 cells): online status, interface, IPv4, Bluetooth, hostname, DNS, `nmcli` details.
-- **Files**: directory browser starting at `$HOME` (folders first, image/video thumbnails, opening text previews for readable files, hidden toggle, `/` filter, opens files via `xdg-open`).
-- **Apps**: `.desktop` launcher scanning system and user apps with resolved application icons (`/` searches all installed apps).
-- **Weather** (9 cells): cached forecast, editable location, auto-fetch toggle, manual note update.
-- **Web / Bookmarks**: saved bookmarks from `~/.config/spiral/bookmarks.txt`, browser launch, add/delete, `/` filter.
-- **Settings**: full `'e'`-spiral configuration for general, LLM, theme, and widgets (auto-saves atomically).
-- **Terminal** launches your configured terminal emulator directly. **Spiral AI** opens the priority prompt.
+From the repository root, build Spiral and run the tests.
 
-There are twelve built-in widgets. Press **+** to raise `max_cells` (presets `9`, `25`, `49`, `81`). Arrow keys, Vim motions, and `Ctrl+n`/`Ctrl+p` follow the spiral-equation coordinates directly.
-
-## Build & Test
-
-Requirements: `cmake`, `pkg-config`, `wlroots-0.20`, `wayland-server`, `wayland-protocols`, `xkbcommon`, `cairo`, `pangocairo`, `libcurl`, `json-c`, `pixman-1`.
-
-```bash
-cd spiral
+```sh
 cmake -B build
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-## Run
+To try Spiral in a window, run it from a terminal in your existing Wayland session. You can also launch it from a TTY for a standalone session.
 
-Run **nested** inside your current Wayland session (Hyprland/Sway/etc.):
-
-```bash
+```sh
 ./build/spiral
-./build/spiral --max-cells 25
-./build/spiral --settings
-./build/spiral --app notes
-./build/spiral --app files
 ```
 
-Or run on a TTY directly (`wlroots` picks the DRM/KMS backend automatically).
+Press **/**, type **notes**, and press **Enter** to open the first match. Press **F9** to return to Home or **Alt+Shift+Q** to quit Spiral.
 
-## Controls
+### Startup options
 
-| Action | Binding |
-|---|---|
-| Navigate spiral spatially | Arrow keys or Vim `h` / `j` / `k` / `l` |
-| Row edge / first / last cell | `0` / `^` / `$`, `gg` (center), `G` (last) |
-| Return selection to center | `Home`, `gg`, or `Esc` |
-| Step along `'e'` spiral order | `Ctrl+n` / `Ctrl+p` or `Tab` / `Shift+Tab` |
-| Open / focus cell's app | Left click cell, `Enter`, `Space`, or keys `1`–`9` |
-| Pin or unpin widget | Right click cell (or `P`) |
-| Demote or restore widget | Middle click cell (or `D`) |
-| Change max visible cells (`9,25,49,81`) | `+` / `-` |
-| Universal search (Home spiral) | `/` (widgets, apps, settings, notes, bookmarks, files) |
-| AI priority prompt (Home spiral) | `?` or click **Spiral AI** (wraps inside center cell) |
-| Apply prompt / lock search filter | `Enter` or click the center cell |
-| Cancel prompt / clear search | `Esc` or click outside the spiral |
-| Open Settings app | `,`, `Ctrl+,` / `Alt+,` / `Super+,`, or click **Settings** |
-| Search Settings (hides mismatches) | `/` inside Settings (center cell; `Esc` clears) |
-| Step Settings value (e.g. cell size) | `+`/`-`, `[`/`]`, or right/middle click |
-| Save Settings | Auto-saves on change, or `Ctrl+S` / **Save** tile |
-| Trigger async LLM sync | `Shift+L` |
-| Toggle Home spiral ↔ active app | `Alt+G`, `Super+G`, `Super+Space` or `F9` |
-| Cycle open applications | `Alt+Tab` |
-| Close active application | `Alt+C` / `Super+C` |
-| Quit Spiral | `Alt+Shift+Q` / `Super+Shift+Q` |
+| Command | Result |
+| --- | --- |
+| `./build/spiral --max-cells 25` | Show up to 25 Home tiles |
+| `./build/spiral --settings` | Open Settings directly |
+| `./build/spiral --app files` | Start in the file browser |
+| `./build/spiral --config ./test.conf` | Use a different configuration file |
+| `./build/spiral --startup 'foot'` | Launch a command at startup |
+| `./build/spiral --help` | List options, app names, and shortcuts |
 
-## Configuration & Local LLM Setup
+## Getting around
 
-Open **Settings** (press `,` or `Ctrl+,`, or run `./build/spiral --settings`) to navigate general, LLM, theme, and widget options in the same `'e'`-spiral layout. You can set `cell_size` to `0` (`Auto`) or a fixed pixel value (`96`, `128`, `160`, `192`, `224`, `256`, `320`, or any integer `48–512`), `cell_gap` to `-1` (`Auto`) or `0–64` px between cells, adjust `cell_shrink` (`0.00–0.10`, default `0.04`) so each outer tile steps down subtly along the spiral, toggle `auto_add_apps` (on by default) and `auto_add_min_uses` (`1–20`, default `3`) to automatically promote frequently used apps to Home with their resolved icons (removing an auto-added tile in **Widgets** suppresses re-adding it), and configure `wallpaper` (click/Enter opens the built-in image file picker; `+`/right-click types a path; or press `+`/right-click on an image in **Files**), `cell_shape` (`rounded`, `square`, `squircle`, `circle`, `diamond`, `hexagon`, `octagon`), `opacity` (`0.20–1.00`), and `blur` (`0–40`). Changes apply live and save atomically to `~/.config/spiral/spiral.conf`. Press `/` inside Settings to search from the center cell — mismatches are hidden until cleared with `Esc`.
+Tile order starts at the center, moves right, then winds counterclockwise. The outline marks your selection. A dot on Home marks a running app, a pin shows a priority boost, and a down arrow shows a demotion.
 
-You can also copy [spiral.conf.example](config/spiral.conf.example) to `~/.config/spiral/spiral.conf` manually.
+Use the arrow keys to move in a direction or **Tab** to follow the spiral. Number keys work even when their labels are hidden. Turn on **Settings → General → Numbers** to see them.
 
-To enable the small LLM backend with Ollama:
+| Action | Keys or mouse |
+| --- | --- |
+| Move left, down, up, right | Arrow keys or `h`, `j`, `k`, `l` |
+| Next or previous tile in spiral order | `Tab` / `Shift+Tab` or `Ctrl+n` / `Ctrl+p` |
+| First or last tile in the current row | `0` or `^` / `$` |
+| Center or last tile | `Home` or `gg` / `G` |
+| Activate a tile | Left-click, `Enter`, or `Space` |
+| Activate by position | `1`–`9` (`1` is the center, `2` is the tile to its right) |
+| Cancel an edit, clear a filter, or go back one level | `Esc` or click outside the spiral |
 
-```bash
+### Search
+
+Press **/** on Home to search widgets, installed apps, settings, notes, bookmarks, and visible files and folders directly under `$HOME`. Open **Files** to browse deeper. Inside a built-in app or Settings, **/** filters the current view.
+
+Type in the center tile. Nonmatching tiles disappear and the first match is highlighted. Press **Enter** to open it, **Ctrl+n** to advance through matches, or **Ctrl+p** to return to the search field. If nothing matches, only the center tile remains.
+
+### Home shortcuts
+
+| Action | Keys or mouse |
+| --- | --- |
+| Pin or unpin a widget | `p` or right-click |
+| Demote or restore a widget | `d` or middle-click |
+| Raise or lower the tile limit (9, 25, 49, 81) | `+` / `-` or `]` / `[` |
+| Open Settings | `,` |
+| Enter a ranking prompt | `?` or click **Spiral AI** |
+| Request a model refresh | `Shift+L` |
+
+### Windows and session
+
+| Action | Keys |
+| --- | --- |
+| Switch between Home and the focused window | `F9`, `Alt+G`, `Super+G`, or `Super+Space` |
+| Toggle Settings | `Ctrl+,`, `Alt+,`, or `Super+,` |
+| Cycle open windows | `Alt+Tab` |
+| Close the focused window | `Alt+C` or `Super+C` |
+| Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
+
+## Built-in widgets
+
+Spiral includes twelve widgets and shows up to nine by default. Press **+** on Home to make room for all twelve, or use **/** to find a widget that's out of view.
+
+| Widget | What you can do |
+| --- | --- |
+| **Apps** | Find and launch installed applications from their `.desktop` entries. |
+| **Files** | Browse from `$HOME`, toggle hidden files, preview text and thumbnails, and open files with `xdg-open`. |
+| **Terminal** | Launch your configured terminal emulator. |
+| **Web** | Open the browser and manage bookmarks. |
+| **Notes** | Add or edit tasks in the center tile. Toggle completion with `+` or right-click. Delete with `d` or middle-click. |
+| **Clock** | Check local time and UTC, run a stopwatch, or open a calendar. |
+| **System** | Check CPU, memory, battery, disk usage, uptime, and kernel version. Launch `btop` or `top`. |
+| **Network** | Check the active interface, IPv4 address, hostname, DNS, and Bluetooth status. |
+| **Media** | Control playback with `playerctl` and volume with `wpctl`. |
+| **Weather** | View cached weather, edit the location, or update the weather note manually. |
+| **Settings** | Adjust layout, theme, widgets, and model settings. |
+| **Spiral AI** | Describe what you want to do to influence tile priorities. |
+
+## Configuration
+
+Press **,** on Home to open Settings. Changes apply immediately and save automatically to `~/.config/spiral/spiral.conf` by default. For manual edits, see the [annotated configuration example](config/spiral.conf.example), including custom widget definitions.
+
+In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value. Use **+** / **-**, **]** / **[**, or right-click / middle-click to step through values. In the center editor, **Enter** applies a change and **Esc** cancels it. Press **Ctrl+S** to save manually.
+
+### Layout and appearance
+
+| Section | Key | Default | Options |
+| --- | --- | --- | --- |
+| `[general]` | `max_cells` | `9` | Limit Home to 1–81 tiles. |
+| `[general]` | `cell_size` | `0` | Auto-fit or set 48–512 px. Fixed sizes shrink if needed to fit the screen. |
+| `[general]` | `cell_gap` | `-1` | Automatic spacing or 0–64 px. |
+| `[general]` | `cell_shrink` | `0.04` | Set how quickly tiles shrink outward, from 0 to 0.10. Use 0 for equal sizes. |
+| `[general]` | `show_numbers` | `false` | Show position labels on the first nine tiles. |
+| `[theme]` | `cell_shape` | `rounded` | `rounded`, `square`, `squircle`, `circle`, `diamond`, `hexagon`, or `octagon`. |
+| `[theme]` | `wallpaper` | Unset | Image path, including paths starting with `~/`. |
+| `[theme]` | `opacity` | `0.82` | Tile opacity from 0.20 to 1.00. |
+| `[theme]` | `blur` | `16` | Wallpaper blur behind tiles from 0 to 40. |
+
+To pick a wallpaper, open **Settings → Theme → Wallpaper** or right-click an image in **Files**. Right-click the Wallpaper setting to type a path instead.
+
+### Automatic app shortcuts
+
+Spiral adds frequently used apps to Home by default. Under `[general]`, set `auto_add_min_uses` to adjust the threshold (1–20, default 3) or `auto_add_apps = false` to disable this feature. Removing an automatically added app in **Settings → Widgets** prevents Spiral from adding it again.
+
+## Optional model ranking
+
+Spiral tries Ollama at `http://127.0.0.1:11434/api/chat` by default and falls back to local ranking if the server is unavailable. To disable model requests entirely, set the provider in `spiral.conf`.
+
+```ini
+[llm]
+provider = none
+```
+
+Automatic refreshes and manual requests send a widget usage summary and system context, including the network interface and IP address, note count, media title, and weather summary, to the configured endpoint. A request triggered by **?** also includes your prompt.
+
+To use the default model, start Ollama with `ollama serve` if it isn't already running. In another terminal, download the model.
+
+```sh
 ollama pull qwen2.5:0.5b
-ollama serve
 ```
 
-Learned state, transitions, app-focus dwell, idle events, search selections, and interaction history are automatically persisted to SQLite3 at `~/.local/share/spiral/spiral.db` (legacy `learner.json` files auto-import once on first launch).
+With `provider = ollama`, press **Shift+L** on Home to refresh priorities, or press **?**, type `music and web`, and press **Enter**. The [example configuration](config/spiral.conf.example) also covers OpenAI-compatible endpoints, refresh intervals, and the weight given to model rankings.
+
+## Local files
+
+Spiral follows `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME`. The default paths are listed below.
+
+| Path | Contents |
+| --- | --- |
+| `~/.config/spiral/spiral.conf` | Settings and widget definitions |
+| `~/.config/spiral/notes.txt` | Notes and tasks |
+| `~/.config/spiral/bookmarks.txt` | Web bookmarks |
+| `~/.local/share/spiral/spiral.db` | SQLite database of learned priorities, app usage, focus time, idle events, and search selections |
+| `~/.cache/spiral/weather.txt` | Cached weather text |
+
+When the database is empty, Spiral imports legacy learning data from `learner.json` in the same directory if present.
