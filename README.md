@@ -2,7 +2,7 @@
 
 Spiral is a Linux Wayland window manager built on `wlroots-0.20`. Open a widget with a click or its number key. Press **F9** to return to the Home spiral.
 
-![Spiral showing a 3×3 workspace with Terminal in the center](docs/preview.png)
+![Nine Home tiles spiral counterclockwise from Terminal in the center, starting with Clock on the right](docs/preview.png)
 
 The filled center tile has the highest priority. The priority order runs counterclockwise from the center, starting to the right. Enable `show_numbers = true` (or **Settings → General → Numbers**) to display `1`–`9` keycaps on tiles. The outline follows your selection. A dot marks a running app, a pin marks a priority boost, and a down arrow marks a demotion.
 
