@@ -30,6 +30,8 @@
 struct spiral_server;
 struct wlr_layer_shell_v1;
 struct wlr_layer_surface_v1;
+struct wlr_xwayland;
+struct wlr_xwayland_surface;
 
 struct spiral_output {
     struct wl_list link;
@@ -47,8 +49,9 @@ struct spiral_output {
 struct spiral_toplevel {
     struct wl_list link;
     struct spiral_server *server;
-    struct wlr_xdg_toplevel *xdg_toplevel;
-    struct wlr_scene_tree *scene_tree;
+    struct wlr_xdg_toplevel *xdg_toplevel;  /* NULL for X11 windows */
+    struct wlr_xwayland_surface *xsurface;  /* NULL for Wayland windows */
+    struct wlr_scene_tree *scene_tree;      /* X11: only while mapped */
     struct wl_listener map;
     struct wl_listener unmap;
     struct wl_listener commit;
@@ -56,6 +59,12 @@ struct spiral_toplevel {
     struct wl_listener request_fullscreen;
     struct wl_listener set_title;
     struct wl_listener set_app_id;
+    /* X11 only */
+    struct wl_listener associate;
+    struct wl_listener dissociate;
+    struct wl_listener request_configure;
+    struct wl_listener request_activate;
+    struct wl_listener set_geometry;
     int widget_idx; /* -1 if unknown */
     bool mapped;
     time_t focus_start;
@@ -140,13 +149,18 @@ struct spiral_server {
     struct spiral_universal_search search;
 
     /* Scene order, bottom to top: background and bottom layers, app_tree,
-     * overlay_tree, top and overlay layers. */
+     * x_popup_tree, overlay_tree, top and overlay layers. */
     struct wlr_scene_tree *layer_tree[4];
+    struct wlr_scene_tree *x_popup_tree;
 
     struct wlr_layer_shell_v1 *layer_shell;
     struct wl_listener new_layer_surface;
     struct wl_list layers;
     struct spiral_layer *layer_focus;
+
+    struct wlr_xwayland *xwayland;
+    struct wl_listener xwayland_ready;
+    struct wl_listener new_xwayland_surface;
 
     struct wl_listener layout_change;
 
@@ -215,5 +229,9 @@ void spiral_layer_finish(struct spiral_server *server);
 void spiral_arrange_outputs(struct spiral_server *server);
 void spiral_layers_output_destroyed(struct spiral_server *server, struct wlr_output *output);
 bool spiral_layer_takes_keyboard(const struct spiral_layer *layer);
+
+/* spiral_xwayland.c */
+void spiral_xwayland_init(struct spiral_server *server, struct wlr_compositor *compositor);
+void spiral_xwayland_finish(struct spiral_server *server);
 
 #endif /* SPIRAL_COMPOSITOR_H */

@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/xwayland.h>
 #include "spiral_compositor.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
@@ -33,26 +34,36 @@ struct spiral_output *spiral_primary_output(struct spiral_server *server) {
 }
 #define primary_output spiral_primary_output
 
+/* Wayland and X11 windows differ only in these few operations. */
 static struct wlr_surface *tl_surface(const struct spiral_toplevel *tl) {
-    return tl->xdg_toplevel->base->surface;
+    return tl->xsurface ? tl->xsurface->surface : tl->xdg_toplevel->base->surface;
 }
 
 static const char *tl_app_id(const struct spiral_toplevel *tl) {
-    return tl->xdg_toplevel->app_id;
+    return tl->xsurface ? tl->xsurface->class : tl->xdg_toplevel->app_id;
 }
 
 static const char *tl_title(const struct spiral_toplevel *tl) {
-    return tl->xdg_toplevel->title;
+    return tl->xsurface ? tl->xsurface->title : tl->xdg_toplevel->title;
 }
 
 static void tl_set_activated(struct spiral_toplevel *tl, bool activated) {
-    if (tl->xdg_toplevel->base->initialized) {
+    if (tl->xsurface) {
+        wlr_xwayland_surface_activate(tl->xsurface, activated);
+        if (activated) {
+            wlr_xwayland_surface_restack(tl->xsurface, NULL, XCB_STACK_MODE_ABOVE);
+            if (wlr_xwayland_surface_icccm_input_model(tl->xsurface) ==
+                WLR_ICCCM_INPUT_MODEL_GLOBAL)
+                wlr_xwayland_surface_offer_focus(tl->xsurface);
+        }
+    } else if (tl->xdg_toplevel->base->initialized) {
         wlr_xdg_toplevel_set_activated(tl->xdg_toplevel, activated);
     }
 }
 
 static void tl_close(struct spiral_toplevel *tl) {
-    wlr_xdg_toplevel_send_close(tl->xdg_toplevel);
+    if (tl->xsurface) wlr_xwayland_surface_close(tl->xsurface);
+    else wlr_xdg_toplevel_send_close(tl->xdg_toplevel);
 }
 
 bool spiral_app_view(const struct spiral_server *server) {
@@ -170,8 +181,9 @@ void spiral_update_visibility(struct spiral_server *server) {
     wl_list_for_each(tl, &server->toplevels, link) {
         bool show = (!server->home_visible && !server->settings_visible && !server->app_visible &&
                      tl == server->focused && tl->mapped);
-        wlr_scene_node_set_enabled(&tl->scene_tree->node, show);
+        if (tl->scene_tree) wlr_scene_node_set_enabled(&tl->scene_tree->node, show);
     }
+    wlr_scene_node_set_enabled(&server->x_popup_tree->node, spiral_app_view(server));
 }
 #define update_scene_visibility spiral_update_visibility
 
@@ -354,7 +366,7 @@ static void spawn_command(struct spiral_server *server, const char *cmd,
     size_t j = 0;
     for (size_t i = 0; i < n; i++) {
         if (!strncmp(environ[i], "XDG_ACTIVATION_TOKEN=", 21) ||
-            !strncmp(environ[i], "DISPLAY=", 8) ||
+            (!server->xwayland && !strncmp(environ[i], "DISPLAY=", 8)) ||
             !strncmp(environ[i], "XDG_SESSION_TYPE=", 17)) continue;
         env[j++] = environ[i];
     }
@@ -453,6 +465,18 @@ void spiral_fit_toplevel(struct spiral_server *server, struct spiral_toplevel *t
     if (wlr_box_empty(&box)) wlr_output_layout_get_box(server->output_layout, out->wlr_output, &box);
     if (wlr_box_empty(&box)) return;
 
+    if (tl->xsurface) {
+        if (!tl->mapped || !tl->scene_tree) return;
+        /* Dialogs keep their size, centered; other windows fill the screen. */
+        if (tl->xsurface->parent && !tl->xsurface->fullscreen) {
+            int w = tl->xsurface->width < box.width ? tl->xsurface->width : box.width;
+            int h = tl->xsurface->height < box.height ? tl->xsurface->height : box.height;
+            box = (struct wlr_box){box.x + (box.width - w) / 2, box.y + (box.height - h) / 2, w, h};
+        }
+        wlr_scene_node_set_position(&tl->scene_tree->node, box.x, box.y);
+        wlr_xwayland_surface_configure(tl->xsurface, box.x, box.y, box.width, box.height);
+        return;
+    }
     if (!tl->xdg_toplevel->base->initialized) return;
     wlr_scene_node_set_position(&tl->scene_tree->node, box.x, box.y);
     wlr_xdg_toplevel_set_size(tl->xdg_toplevel, box.width, box.height);
@@ -2244,6 +2268,7 @@ int spiral_server_init(struct spiral_server *server,
     server->layer_tree[0] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[1] = wlr_scene_tree_create(&server->scene->tree);
     server->app_tree = wlr_scene_tree_create(&server->scene->tree);
+    server->x_popup_tree = wlr_scene_tree_create(&server->scene->tree);
     server->overlay_tree = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[2] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[3] = wlr_scene_tree_create(&server->scene->tree);
@@ -2294,6 +2319,7 @@ int spiral_server_init(struct spiral_server *server,
     if (!socket) return -1;
     safe_copy(server->socket_name, sizeof(server->socket_name), socket);
     setenv("WAYLAND_DISPLAY", socket, 1);
+    spiral_xwayland_init(server, compositor);
 
     server->child_timer = wl_event_loop_add_timer(server->event_loop, handle_children, server);
     if (!server->child_timer) return -1;
@@ -2338,6 +2364,7 @@ void spiral_server_destroy(struct spiral_server *server) {
     spiral_llm_destroy(&server->llm);
     spiral_ui_clear_wallpaper_cache();
 
+    spiral_xwayland_finish(server);
     if (server->child_timer) wl_event_source_remove(server->child_timer);
     if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);
     if (server->save_timer) wl_event_source_remove(server->save_timer);

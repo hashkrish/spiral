@@ -16,6 +16,7 @@ pkg_check_modules(CURL REQUIRED libcurl>=7.85.0)
 pkg_check_modules(JSONC REQUIRED json-c)
 pkg_check_modules(SQLITE3 REQUIRED sqlite3)
 pkg_check_modules(PIXMAN REQUIRED pixman-1)
+pkg_check_modules(XCB REQUIRED xcb xcb-icccm)
 pkg_check_modules(GDK_PIXBUF gdk-pixbuf-2.0)
 
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
@@ -105,6 +106,7 @@ add_executable(spiral
     src/spiral_render.c
     src/spiral_compositor.c
     src/spiral_layer.c
+    src/spiral_xwayland.c
     "${XDG_SHELL_PROTOCOL_H}"
     "${LAYER_SHELL_PROTOCOL_H}"
 )
@@ -118,6 +120,7 @@ target_include_directories(spiral PRIVATE
     ${CAIRO_INCLUDE_DIRS}
     ${PANGOCAIRO_INCLUDE_DIRS}
     ${PIXMAN_INCLUDE_DIRS}
+    ${XCB_INCLUDE_DIRS}
 )
 
 target_compile_definitions(spiral PRIVATE
@@ -138,6 +141,7 @@ target_link_libraries(spiral PRIVATE
     ${CAIRO_LIBRARIES}
     ${PANGOCAIRO_LIBRARIES}
     ${PIXMAN_LIBRARIES}
+    ${XCB_LIBRARIES}
     Threads::Threads
     m
 )
