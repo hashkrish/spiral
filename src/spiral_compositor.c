@@ -2,6 +2,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/backend/session.h>
 #include "spiral_compositor.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
@@ -1436,6 +1437,14 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
     bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
     bool shift = (mods & WLR_MODIFIER_SHIFT) != 0;
 
+    /* Ctrl+Alt+F1..F12 switches TTY, ahead of any editor or app input */
+    if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
+        if (server->session) {
+            wlr_session_change_vt(server->session, sym - XKB_KEY_XF86Switch_VT_1 + 1);
+        }
+        return true;
+    }
+
     if (server->prompt_active) {
         handle_prompt_key(server, sym);
         return true;
@@ -2055,7 +2064,7 @@ int spiral_server_init(struct spiral_server *server,
     if (!server->wl_display) return -1;
     server->event_loop = wl_display_get_event_loop(server->wl_display);
 
-    server->backend = wlr_backend_autocreate(server->event_loop, NULL);
+    server->backend = wlr_backend_autocreate(server->event_loop, &server->session);
     if (!server->backend) return -1;
 
     server->renderer = wlr_renderer_autocreate(server->backend);

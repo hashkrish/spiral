@@ -86,6 +86,7 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Cycle open windows | `Alt+Tab` |
 | Close the focused window | `Alt+C` or `Super+C` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
+| Switch to another TTY | `Ctrl+Alt+F1`–`F12` |
 
 ## Built-in widgets
 

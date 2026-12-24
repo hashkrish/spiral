@@ -34,7 +34,8 @@ static void print_usage(const char *prog) {
            "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
            "  Alt+Tab                Cycle open applications\n"
            "  Alt+C / Super+C        Close active application\n"
-           "  Alt+Shift+Q            Quit Spiral\n",
+           "  Alt+Shift+Q            Quit Spiral\n"
+           "  Ctrl+Alt+F1..F12       Switch to another TTY\n",
            prog);
 }
 
