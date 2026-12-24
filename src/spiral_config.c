@@ -188,6 +188,11 @@ const char *spiral_cell_shape_to_str(enum spiral_cell_shape shape) {
     }
 }
 
+double spiral_normalize_scale(double scale) {
+    if (!(scale > 0.0)) return 0.0;
+    return scale < 0.5 ? 0.5 : scale > 3.0 ? 3.0 : scale;
+}
+
 bool spiral_is_valid_hex_color(const char *hex) {
     if (!hex || !hex[0]) return false;
     const char *p = (hex[0] == '#') ? hex + 1 : hex;
@@ -309,6 +314,7 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     cfg->vim_keys = false;
     cfg->auto_add_apps = true;
     cfg->auto_add_min_uses = 3;
+    cfg->scale = 0.0;
     cfg->weather_fetch = false;
     copy_str(cfg->weather_location, sizeof(cfg->weather_location), "");
     copy_str(cfg->font_family, sizeof(cfg->font_family), "Adwaita Sans, Noto Sans, Sans");
@@ -552,6 +558,7 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
                 if (mu > 20) mu = 20;
                 cfg->auto_add_min_uses = mu;
             }
+            else if (strcmp(key, "scale") == 0) cfg->scale = spiral_normalize_scale(atof(val));
             else if (strcmp(key, "font_family") == 0) copy_str(cfg->font_family, sizeof(cfg->font_family), val);
             else if (strcmp(key, "weather_fetch") == 0) cfg->weather_fetch = parse_bool(val, false);
             else if (strcmp(key, "weather_location") == 0) copy_str(cfg->weather_location, sizeof(cfg->weather_location), val);
@@ -647,6 +654,7 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "auto_add_min_uses = %d\n",
             cfg->auto_add_min_uses < 1 ? 1 : (cfg->auto_add_min_uses > 20 ? 20 : cfg->auto_add_min_uses));
     fprintf(fp, "font_family = %s\n", cfg->font_family);
+    fprintf(fp, "scale = %.2f\n", spiral_normalize_scale(cfg->scale));
     fprintf(fp, "weather_fetch = %s\n", cfg->weather_fetch ? "true" : "false");
     fprintf(fp, "weather_location = %s\n", cfg->weather_location);
     fprintf(fp, "notes_path = %s\n", cfg->notes_path);

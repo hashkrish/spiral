@@ -14,6 +14,7 @@ struct spiral_mem_buffer {
     void *data;
     size_t stride;
     uint32_t format;
+    int logical_w, logical_h;
 };
 
 static void mem_buf_destroy(struct wlr_buffer *wlr_buf) {
@@ -42,8 +43,18 @@ static const struct wlr_buffer_impl mem_buf_impl = {
     .end_data_ptr_access = mem_buf_end_data_ptr_access,
 };
 
+static double render_scale = 1.0;
+
+void spiral_render_set_scale(double scale) {
+    render_scale = scale > 0.0 ? scale : 1.0;
+}
+
+/* width/height are logical; the buffer holds render_scale times as many pixels. */
 static struct spiral_mem_buffer *create_mem_buffer(int width, int height) {
     if (width <= 0 || height <= 0) return NULL;
+    int logical_w = width, logical_h = height;
+    width = (int)lround(width * render_scale);
+    height = (int)lround(height * render_scale);
     struct spiral_mem_buffer *buf = calloc(1, sizeof(*buf));
     if (!buf) return NULL;
 
@@ -55,6 +66,8 @@ static struct spiral_mem_buffer *create_mem_buffer(int width, int height) {
     }
     buf->stride = stride;
     buf->format = DRM_FORMAT_ARGB8888;
+    buf->logical_w = logical_w;
+    buf->logical_h = logical_h;
     wlr_buffer_init(&buf->base, &mem_buf_impl, width, height);
     return buf;
 }
@@ -140,14 +153,22 @@ static void draw_system_overlay(cairo_t *cr, const struct spiral_render_state *s
     cairo_restore(cr);
 }
 
+/* A cairo context that draws in logical coordinates onto the scaled buffer. */
+static cairo_surface_t *surface_for(struct spiral_mem_buffer *buf) {
+    cairo_surface_t *surf = cairo_image_surface_create_for_data(
+        buf->data, CAIRO_FORMAT_ARGB32, buf->base.width, buf->base.height, (int)buf->stride);
+    cairo_surface_set_device_scale(surf, buf->base.width / (double)buf->logical_w,
+                                   buf->base.height / (double)buf->logical_h);
+    return surf;
+}
+
 struct wlr_buffer *spiral_render_screen_buffer(int width, int height,
                                                const struct spiral_config *cfg,
                                                const struct spiral_layout *layout,
                                                const struct spiral_screen_spec *screen) {
     struct spiral_mem_buffer *buf = create_mem_buffer(width, height);
     if (!buf) return NULL;
-    cairo_surface_t *surf = cairo_image_surface_create_for_data(
-        buf->data, CAIRO_FORMAT_ARGB32, width, height, (int)buf->stride);
+    cairo_surface_t *surf = surface_for(buf);
     cairo_t *cr = cairo_create(surf);
     spiral_ui_render_screen(cr, cfg, layout, screen);
     cairo_surface_flush(surf);
@@ -160,8 +181,7 @@ struct wlr_buffer *spiral_render_home(const struct spiral_render_state *st) {
     int W = st->layout->output_w, H = st->layout->output_h;
     struct spiral_mem_buffer *buf = create_mem_buffer(W, H);
     if (!buf) return NULL;
-    cairo_surface_t *surf = cairo_image_surface_create_for_data(
-        buf->data, CAIRO_FORMAT_ARGB32, W, H, (int)buf->stride);
+    cairo_surface_t *surf = surface_for(buf);
     cairo_t *cr = cairo_create(surf);
 
     struct spiral_screen_spec screen;

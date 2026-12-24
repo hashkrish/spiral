@@ -29,6 +29,9 @@ struct wlr_buffer *spiral_render_screen_buffer(int width, int height,
                                                const struct spiral_layout *layout,
                                                const struct spiral_screen_spec *screen);
 
+/* Device pixels per logical pixel for every buffer rendered afterwards. */
+void spiral_render_set_scale(double scale);
+
 /* Render the Home spiral UI into a new wlr_buffer (caller calls wlr_buffer_drop). */
 struct wlr_buffer *spiral_render_home(const struct spiral_render_state *state);
 

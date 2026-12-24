@@ -671,18 +671,26 @@ void spiral_ui_clear_wallpaper_cache(void) {
     spiral_media_clear();
 }
 
-static bool ensure_wallpaper_cache(const struct spiral_config *cfg, int w, int h) {
-    cairo_surface_t *image = spiral_media_get(cfg->theme.wallpaper_path, w, h, MEDIA_WALLPAPER);
+/* w/h are logical; scale is device pixels per logical pixel, so the image and
+ * its blur are produced at the display's physical resolution. */
+static bool ensure_wallpaper_cache(const struct spiral_config *cfg, int w, int h, double scale) {
+    int pw = (int)lround(w * scale), ph = (int)lround(h * scale);
+    cairo_surface_t *image = spiral_media_get(cfg->theme.wallpaper_path, pw, ph, MEDIA_WALLPAPER);
     int blur = cfg->theme.blur;
     if (blur < 0) blur = 0;
     if (blur > 40) blur = 40;
+    blur = (int)lround(blur * scale);
     if (wallpaper != image || wallpaper_blur != blur) {
         if (wallpaper) cairo_surface_destroy(wallpaper);
         if (blurred) cairo_surface_destroy(blurred);
         wallpaper = image ? cairo_surface_reference(image) : NULL;
-        blurred = make_blurred_surface(image, w, h, blur);
+        /* The media cache reuses surfaces, so reset any scale from last time. */
+        if (image) cairo_surface_set_device_scale(image, 1.0, 1.0);
+        blurred = make_blurred_surface(image, pw, ph, blur);
         wallpaper_blur = blur;
     }
+    if (wallpaper) cairo_surface_set_device_scale(wallpaper, pw / (double)w, ph / (double)h);
+    if (blurred) cairo_surface_set_device_scale(blurred, pw / (double)w, ph / (double)h);
     return wallpaper != NULL;
 }
 
@@ -1220,7 +1228,9 @@ void spiral_ui_render_screen(cairo_t *cr, const struct spiral_config *cfg,
                              const struct spiral_layout *layout,
                              const struct spiral_screen_spec *screen) {
     if (!cr || !cfg || !layout || !screen) return;
-    bool has_wp = ensure_wallpaper_cache(cfg, layout->output_w, layout->output_h);
+    double scale = 1.0, scale_y = 1.0;
+    cairo_surface_get_device_scale(cairo_get_target(cr), &scale, &scale_y);
+    bool has_wp = ensure_wallpaper_cache(cfg, layout->output_w, layout->output_h, scale);
     cairo_surface_t *tile_bg = NULL;
     if (has_wp) {
         cairo_set_source_surface(cr, wallpaper, 0, 0);

@@ -460,11 +460,11 @@ static void test_settings_search_and_editing(void) {
     /* Default numbering is off (opt-in) */
     assert(cfg.show_numbers == false);
 
-    /* Navigate into General -> 19-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
+    /* Navigate into General -> 20-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
     spiral_settings_set_view(&st, &cfg, SVIEW_GENERAL, -1);
-    assert(st.cell_count == 19);
+    assert(st.cell_count == 20);
     spiral_settings_compute_layout(&st, &cfg, 1280, 800);
-    assert(st.layout.cell_count == 19);
+    assert(st.layout.cell_count == 20);
 
     /* Vim motions are off by default (opt-in) and toggle from Settings */
     assert(cfg.vim_keys == false);
@@ -1111,6 +1111,21 @@ static void test_security_boundaries(void) {
     puts("PASS: test_security_boundaries");
 }
 
+static void test_display_settings(void) {
+    struct spiral_config cfg, loaded;
+    spiral_config_init_defaults(&cfg);
+    spiral_config_init_defaults(&loaded);
+    const char *tmp = "/tmp/spiral_test_display.conf";
+    assert(loaded.scale == 0.0);
+    cfg.scale = 1.5;
+    assert(spiral_config_save(&cfg, tmp));
+    assert(spiral_config_load(&loaded, tmp));
+    assert(loaded.scale == 1.5);
+    assert(spiral_normalize_scale(9.0) == 3.0 && spiral_normalize_scale(-1.0) == 0.0);
+    unlink(tmp);
+    printf("PASS: test_display_settings\n");
+}
+
 int main(void) {
     test_security_boundaries();
     test_max_cells();
@@ -1124,6 +1139,7 @@ int main(void) {
     test_design_system_essential_apps();
     test_universal_search();
     test_auto_add_apps();
+    test_display_settings();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;
 }

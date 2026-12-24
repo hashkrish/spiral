@@ -28,6 +28,8 @@
 #include <wlr/types/wlr_xdg_shell.h>
 
 struct spiral_server;
+struct wlr_layer_shell_v1;
+struct wlr_layer_surface_v1;
 
 struct spiral_output {
     struct wl_list link;
@@ -39,6 +41,7 @@ struct spiral_output {
     struct wl_listener destroy;
     int width;
     int height;
+    struct wlr_box usable; /* Area left after layer-shell exclusive zones */
 };
 
 struct spiral_toplevel {
@@ -56,6 +59,18 @@ struct spiral_toplevel {
     int widget_idx; /* -1 if unknown */
     bool mapped;
     time_t focus_start;
+};
+
+struct spiral_layer {
+    struct wl_list link;
+    struct spiral_server *server;
+    struct wlr_layer_surface_v1 *layer_surface;
+    struct wlr_scene_layer_surface_v1 *scene;
+    struct wl_listener map;
+    struct wl_listener unmap;
+    struct wl_listener commit;
+    struct wl_listener destroy;
+    struct wl_listener new_popup;
 };
 
 struct spiral_keyboard {
@@ -124,6 +139,17 @@ struct spiral_server {
     struct spiral_app_state app;
     struct spiral_universal_search search;
 
+    /* Scene order, bottom to top: background and bottom layers, app_tree,
+     * overlay_tree, top and overlay layers. */
+    struct wlr_scene_tree *layer_tree[4];
+
+    struct wlr_layer_shell_v1 *layer_shell;
+    struct wl_listener new_layer_surface;
+    struct wl_list layers;
+    struct spiral_layer *layer_focus;
+
+    struct wl_listener layout_change;
+
     bool home_visible;
     bool home_dirty;
     bool settings_visible;
@@ -165,5 +191,29 @@ int spiral_server_init(struct spiral_server *server,
                        const char *initial_app);
 int spiral_server_run(struct spiral_server *server);
 void spiral_server_destroy(struct spiral_server *server);
+
+/* Shared between the compositor source files. */
+struct spiral_output *spiral_primary_output(struct spiral_server *server);
+void spiral_redraw(struct spiral_server *server);
+bool spiral_app_view(const struct spiral_server *server); /* a client window is shown */
+void spiral_show_app(struct spiral_server *server, enum spiral_app_kind kind);
+void spiral_focus_toplevel(struct spiral_server *server, struct spiral_toplevel *tl);
+bool spiral_grant_focus(struct spiral_server *server, struct spiral_toplevel *tl, pid_t pid);
+void spiral_toplevel_unmapped(struct spiral_server *server, struct spiral_toplevel *tl);
+void spiral_fit_toplevel(struct spiral_server *server, struct spiral_toplevel *tl);
+void spiral_update_visibility(struct spiral_server *server);
+void spiral_restore_keyboard_focus(struct spiral_server *server);
+void spiral_keyboard_enter(struct spiral_server *server, struct wlr_surface *surface);
+void spiral_popup_setup(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent);
+void spiral_set_scene_buffer(struct spiral_server *server, struct wlr_scene_buffer **node,
+                             struct wlr_scene_tree *tree, struct wlr_buffer *buf,
+                             int x, int y, int w, int h);
+
+/* spiral_layer.c */
+void spiral_layer_init(struct spiral_server *server);
+void spiral_layer_finish(struct spiral_server *server);
+void spiral_arrange_outputs(struct spiral_server *server);
+void spiral_layers_output_destroyed(struct spiral_server *server, struct wlr_output *output);
+bool spiral_layer_takes_keyboard(const struct spiral_layer *layer);
 
 #endif /* SPIRAL_COMPOSITOR_H */

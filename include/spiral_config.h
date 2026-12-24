@@ -92,6 +92,7 @@ struct spiral_config {
     bool vim_keys;     /* Opt-in vim motions h/j/k/l, 0/^/$, gg/G (default false) */
     bool auto_add_apps; /* Automatically promote frequently used apps to Home */
     int auto_add_min_uses; /* Opens/focus switches (or minutes of dwell) before auto-adding [1..20] */
+    double scale;       /* Output scale: 0 = auto, or [0.5..3.0] */
     bool weather_fetch;
     char weather_location[SPIRAL_STR_SMALL];
     char state_path[SPIRAL_STR_LONG];
@@ -116,6 +117,7 @@ enum spiral_llm_provider spiral_llm_provider_from_str(const char *s);
 const char *spiral_llm_provider_to_str(enum spiral_llm_provider p);
 enum spiral_cell_shape spiral_cell_shape_from_str(const char *s);
 const char *spiral_cell_shape_to_str(enum spiral_cell_shape shape);
+double spiral_normalize_scale(double scale);
 bool spiral_is_valid_hex_color(const char *hex);
 bool spiral_config_is_builtin_widget_id(const char *id);
 bool spiral_config_add_custom_widget(struct spiral_config *cfg, char *out_id, size_t id_cap);

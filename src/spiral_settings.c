@@ -117,6 +117,10 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
                    "Opens/switches (or minutes) before auto-adding (1-20)", SETTING_INT, SET_GEN_AUTO_ADD_MIN_USES, -1);
     if (it) { it->min_val = 1; it->max_val = 20; it->step = 1; }
 
+    it = push_item(s, SVIEW_GENERAL, "General", "scale", "Scale",
+                   "Display scale: Auto or 0.50-3.00", SETTING_DOUBLE, SET_GEN_SCALE, -1);
+    if (it) { it->min_val = 0.0; it->max_val = 3.0; it->step = 0.25; }
+
     push_item(s, SVIEW_GENERAL, "General", "font_family", "Font",
               "Comma-separated font stack used by Pango", SETTING_STRING, SET_GEN_FONT_FAMILY, -1);
 
@@ -290,6 +294,10 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
     case SET_GEN_EVENTS_PATH:        safe_copy(out, cap, cfg->events_path); break;
     case SET_GEN_WEATHER_CACHE_PATH: safe_copy(out, cap, cfg->weather_cache_path); break;
     case SET_GEN_CONFIG_PATH:        safe_copy(out, cap, cfg->config_path); break;
+    case SET_GEN_SCALE:
+        if (cfg->scale <= 0.0) safe_copy(out, cap, "Auto");
+        else snprintf(out, cap, "%.2fx", cfg->scale);
+        break;
 
     case SET_LLM_PROVIDER:           safe_copy(out, cap, spiral_llm_provider_to_str(cfg->llm.provider)); break;
     case SET_LLM_ENDPOINT:           safe_copy(out, cap, cfg->llm.endpoint); break;
@@ -775,6 +783,7 @@ static void format_raw_edit_value(const struct spiral_setting_item *item,
     if (item->type == SETTING_DOUBLE) {
         if (item->field == SET_LLM_BLEND_WEIGHT) snprintf(out, cap, "%.2f", cfg->llm.blend_weight);
         else if (item->field == SET_GEN_CELL_SHRINK) snprintf(out, cap, "%.2f", cfg->cell_shrink);
+        else if (item->field == SET_GEN_SCALE) snprintf(out, cap, "%.2f", cfg->scale);
         else if (item->field == SET_THEME_OPACITY) snprintf(out, cap, "%.2f", cfg->theme.opacity);
         return;
     }
@@ -867,6 +876,12 @@ static int next_widget_kind(int cur, int dir) {
     return kinds[(pos + dir + n) % n];
 }
 
+/* Auto <-> 1.00 <-> 1.25 ... 3.00 */
+static double step_scale(double cur, int dir) {
+    if (dir >= 0) return cur <= 0.0 ? 1.0 : spiral_normalize_scale(cur + 0.25);
+    return cur <= 1.0 ? 0.0 : spiral_normalize_scale(cur - 0.25);
+}
+
 static unsigned step_item(struct spiral_settings *s,
                           struct spiral_config *cfg,
                           int item_idx,
@@ -914,6 +929,14 @@ static unsigned step_item(struct spiral_settings *s,
         next = spiral_normalize_cell_shrink(next);
         if (fabs(next - cfg->cell_shrink) > 1e-6) {
             cfg->cell_shrink = next;
+            chg |= SETTINGS_CHG_CONFIG;
+        }
+        break;
+    }
+    case SET_GEN_SCALE: {
+        double next = step_scale(cfg->scale, dir);
+        if (fabs(next - cfg->scale) > 1e-6) {
+            cfg->scale = next;
             chg |= SETTINGS_CHG_CONFIG;
         }
         break;
@@ -1262,6 +1285,12 @@ unsigned spiral_settings_step_edit(struct spiral_settings *s,
         set_status(s, "", false);
         break;
     }
+    case SET_GEN_SCALE: {
+        double v = step_scale(atof(s->edit_buf), dir);
+        snprintf(s->edit_buf, sizeof(s->edit_buf), "%.2f", v);
+        s->edit_len = strlen(s->edit_buf);
+        break;
+    }
     case SET_GEN_CELL_SHRINK: {
         double v = round((atof(s->edit_buf) + (dir >= 0 ? 0.01 : -0.01)) * 100.0) / 100.0;
         v = spiral_normalize_cell_shrink(v);
@@ -1428,6 +1457,17 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
         cfg->cell_shrink = spiral_normalize_cell_shrink(v);
         break;
     }
+    case SET_GEN_SCALE: {
+        char *end = NULL;
+        double v = strtod(val, &end);
+        if (strcasecmp(val, "auto") == 0) v = 0.0;
+        else if (end == val || (v != 0.0 && (v < 0.5 || v > 3.0))) {
+            set_status(s, "Use auto or 0.5–3", true);
+            return SETTINGS_CHG_NONE;
+        }
+        cfg->scale = spiral_normalize_scale(v);
+        break;
+    }
     case SET_GEN_FONT_FAMILY:        safe_copy(cfg->font_family, sizeof(cfg->font_family), val); break;
     case SET_GEN_WEATHER_LOCATION:   safe_copy(cfg->weather_location, sizeof(cfg->weather_location), val); break;
     case SET_GEN_NOTES_PATH:         safe_copy(cfg->notes_path, sizeof(cfg->notes_path), val); break;
@@ -1576,6 +1616,7 @@ static enum spiral_ds_icon icon_for_settings_cell(const struct spiral_settings *
         case SET_GEN_AUTO_ADD_APPS:      return DS_ICON_LAUNCHER;
         case SET_GEN_AUTO_ADD_MIN_USES:  return DS_ICON_LAUNCHER;
         case SET_THEME_WALLPAPER:        return DS_ICON_FILES;
+        case SET_GEN_SCALE:              return DS_ICON_RESIZE;
         case SET_THEME_CELL_SHAPE:       return DS_ICON_CUSTOM;
         case SET_THEME_OPACITY:          return DS_ICON_PALETTE;
         case SET_THEME_BLUR:             return DS_ICON_PALETTE;

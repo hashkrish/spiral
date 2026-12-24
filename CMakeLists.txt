@@ -30,6 +30,17 @@ add_custom_command(
     COMMENT "Generating xdg-shell-protocol.h"
 )
 
+# Layer-shell is not in wayland-protocols, so its XML is vendored here.
+set(LAYER_SHELL_XML "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml")
+set(LAYER_SHELL_PROTOCOL_H "${CMAKE_CURRENT_BINARY_DIR}/wlr-layer-shell-unstable-v1-protocol.h")
+
+add_custom_command(
+    OUTPUT "${LAYER_SHELL_PROTOCOL_H}"
+    COMMAND ${WAYLAND_SCANNER} server-header "${LAYER_SHELL_XML}" "${LAYER_SHELL_PROTOCOL_H}"
+    DEPENDS "${LAYER_SHELL_XML}"
+    COMMENT "Generating wlr-layer-shell-unstable-v1-protocol.h"
+)
+
 add_library(spiral_core STATIC
     src/spiral_layout.c
     src/spiral_config.c
@@ -93,7 +104,9 @@ add_executable(spiral
     src/main.c
     src/spiral_render.c
     src/spiral_compositor.c
+    src/spiral_layer.c
     "${XDG_SHELL_PROTOCOL_H}"
+    "${LAYER_SHELL_PROTOCOL_H}"
 )
 
 target_include_directories(spiral PRIVATE
