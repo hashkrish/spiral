@@ -47,6 +47,7 @@ enum spiral_setting_field {
     SET_GEN_WEATHER_CACHE_PATH,
     SET_GEN_CONFIG_PATH,
     SET_GEN_SCALE,
+    SET_GEN_LOCK_AFTER,
 
     SET_LLM_PROVIDER,
     SET_LLM_ENDPOINT,

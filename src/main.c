@@ -1,4 +1,5 @@
 #include "spiral_compositor.h"
+#include "spiral_auth.h"
 
 #include <getopt.h>
 #include <string.h>
@@ -34,6 +35,7 @@ static void print_usage(const char *prog) {
            "  1..9                   Quick-launch by spiral rank (keycaps opt-in)\n"
            "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
            "  Alt+Tab                Cycle open applications\n"
+           "  Super+L / Ctrl+Alt+L   Lock the screen\n"
            "  Super+N                Open notifications\n"
            "  Alt+C / Super+C        Close active application\n"
            "  Alt+Shift+Q            Quit Spiral\n"
@@ -44,6 +46,9 @@ static void print_usage(const char *prog) {
 int main(int argc, char **argv) {
     if (argc == 6 && !strcmp(argv[1], "--media-worker"))
         return spiral_media_worker(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
+
+    if (argc == 2 && !strcmp(argv[1], "--auth-helper"))
+        return spiral_auth_helper();
 
     const char *config_path = NULL;
     const char *startup_cmd = NULL;

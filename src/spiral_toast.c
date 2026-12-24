@@ -49,7 +49,7 @@ static void show(struct spiral_server *server, const struct spiral_notification 
 /* Call after any change to the store; new_id is the notification just posted. */
 void spiral_notifications_changed(struct spiral_server *server, uint32_t new_id) {
     struct spiral_notification *n = new_id ? spiral_notify_find(&server->notify, new_id) : NULL;
-    if (n && (!server->notify.do_not_disturb || n->critical))
+    if (n && !server->locked && (!server->notify.do_not_disturb || n->critical))
         show(server, n);
     else if (server->toast_id && !spiral_notify_find(&server->notify, server->toast_id))
         spiral_toast_hide(server);

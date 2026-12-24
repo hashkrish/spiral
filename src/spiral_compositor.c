@@ -4,6 +4,7 @@
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
@@ -72,7 +73,7 @@ bool spiral_app_view(const struct spiral_server *server) {
 
 void spiral_keyboard_enter(struct spiral_server *server, struct wlr_surface *surface) {
     struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
-    if (!surface) return;
+    if (server->locked || !surface) return;
     if (kb) {
         wlr_seat_keyboard_notify_enter(server->seat, surface, kb->keycodes,
                                        kb->num_keycodes, &kb->modifiers);
@@ -81,11 +82,11 @@ void spiral_keyboard_enter(struct spiral_server *server, struct wlr_surface *sur
     }
 }
 
-/* One place decides who receives keys: layer surface, then window. */
+/* One place decides who receives keys: lock, then layer surface, then window. */
 void spiral_restore_keyboard_focus(struct spiral_server *server) {
-    if (server->layer_focus) {
+    if (!server->locked && server->layer_focus) {
         spiral_keyboard_enter(server, server->layer_focus->layer_surface->surface);
-    } else if (spiral_app_view(server) && server->focused &&
+    } else if (!server->locked && spiral_app_view(server) && server->focused &&
                server->focused->mapped) {
         spiral_keyboard_enter(server, tl_surface(server->focused));
     } else {
@@ -122,7 +123,8 @@ void spiral_redraw(struct spiral_server *server) {
     if (server->home_visible) server->home_dirty = true;
     if (server->settings_visible) server->settings_dirty = true;
     if (server->app_visible) server->app_dirty = true;
-    if (spiral_app_view(server)) return;
+    if (server->locked) server->lock_dirty = true;
+    else if (spiral_app_view(server)) return;
     if (!server->output_layout) return;
     struct spiral_output *out = primary_output(server);
     if (out) wlr_output_schedule_frame(out->wlr_output);
@@ -395,6 +397,7 @@ static void apply_app_result(struct spiral_server *server, struct spiral_app_res
     } else if (res.flags & APP_RES_REFRESH_SYS) {
         refresh_widgets(server);
     }
+    if (res.flags & APP_RES_LOCK) spiral_lock(server);
     if (res.flags & APP_RES_NOTIFY) {
         refresh_widgets(server);
         spiral_notifications_changed(server, 0);
@@ -489,7 +492,7 @@ void spiral_fit_toplevel(struct spiral_server *server, struct spiral_toplevel *t
 #define fit_toplevel_to_output spiral_fit_toplevel
 
 void spiral_focus_toplevel(struct spiral_server *server, struct spiral_toplevel *tl) {
-    if (!tl || !tl->mapped) return;
+    if (!tl || !tl->mapped || server->locked) return;
 
     if (server->focused && server->focused != tl) {
         record_focus_dwell(server, server->focused);
@@ -571,6 +574,7 @@ static void render_buffers_if_dirty(struct spiral_server *server) {
     struct spiral_output *out = primary_output(server);
     if (!out || out->width <= 0 || out->height <= 0) return;
     spiral_render_set_scale(out->wlr_output->scale);
+    spiral_lock_render(server);
 
     if (server->home_dirty && server->home_visible) {
         struct wlr_buffer *buf = NULL;
@@ -646,6 +650,7 @@ static struct wlr_surface *surface_under_cursor(struct spiral_server *server,
 }
 
 static void process_cursor_motion(struct spiral_server *server, uint32_t time_msec) {
+    if (server->locked) return;
     double sx = 0, sy = 0;
     struct wlr_surface *surface = surface_under_cursor(server, &sx, &sy);
     if (surface) {
@@ -975,6 +980,7 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     struct wlr_pointer_button_event *ev = data;
     if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED) server->launch_session = 0;
     note_user_activity(server);
+    if (server->locked) return;
 
     bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) return;
@@ -1145,6 +1151,7 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_axis);
     struct wlr_pointer_axis_event *ev = data;
     note_user_activity(server);
+    if (server->locked) return;
     double sx = 0, sy = 0;
     if (surface_under_cursor(server, &sx, &sy)) {
         wlr_seat_pointer_notify_axis(server->seat, ev->time_msec, ev->orientation,
@@ -1549,6 +1556,18 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         return true;
     }
 
+    /* While locked every key belongs to the password field. */
+    if (server->locked) {
+        spiral_lock_key(server, mods, sym);
+        return true;
+    }
+
+    /* Lock the screen (Super+L or Ctrl+Alt+L) */
+    if ((super || (ctrl && alt)) && !shift && (sym == XKB_KEY_l || sym == XKB_KEY_L)) {
+        spiral_lock(server);
+        return true;
+    }
+
     /* A focused layer surface takes the keyboard; only Quit stays ours. */
     if (server->layer_focus &&
         !((super || alt) && shift && (sym == XKB_KEY_Q || sym == XKB_KEY_q))) {
@@ -1715,7 +1734,7 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
         }
     }
 
-    if (!handled && (server->layer_focus || spiral_app_view(server))) {
+    if (!handled && !server->locked && (server->layer_focus || spiral_app_view(server))) {
         wlr_seat_set_keyboard(server->seat, kb->wlr_keyboard);
         wlr_seat_keyboard_notify_key(server->seat, ev->time_msec, ev->keycode, ev->state);
     }
@@ -1769,6 +1788,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 static void handle_request_cursor(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, request_cursor);
     struct wlr_seat_pointer_request_set_cursor_event *ev = data;
+    if (server->locked) return;
     if (server->seat->pointer_state.focused_client == ev->seat_client) {
         wlr_cursor_set_surface(server->cursor, ev->surface, ev->hotspot_x, ev->hotspot_y);
     }
@@ -1782,6 +1802,7 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
 
 static bool grant_focus(struct spiral_server *server, struct spiral_toplevel *tl) {
     if (!server->launch_session || monotonic_seconds() >= server->launch_deadline ||
+        server->locked ||
         server->settings_visible || server->prompt_active || server->search.active ||
         (server->app_visible && server->app.input_mode != AINPUT_NONE)) return false;
     server->launch_session = 0;
@@ -2029,6 +2050,7 @@ static void outputs_changed(struct spiral_server *server) {
         wlr_output_effective_resolution(out->wlr_output, &out->width, &out->height);
     }
     spiral_arrange_outputs(server);
+    spiral_lock_geometry(server);
     spiral_toast_hide(server);
     server->home_dirty = true;
     server->settings_dirty = server->settings_visible;
@@ -2126,6 +2148,19 @@ static int handle_children(void *data) {
     return 0;
 }
 
+/* A visible client asked us not to idle (video playback, presentations). */
+static bool idle_inhibited(struct spiral_server *server) {
+    struct wlr_idle_inhibitor_v1 *in;
+    wl_list_for_each(in, &server->idle_inhibit->inhibitors, link) {
+        struct wlr_surface *root = wlr_surface_get_root_surface(in->surface);
+        if (!root->mapped) continue;
+        if (spiral_app_view(server) && server->focused && root == tl_surface(server->focused))
+            return true;
+        if (wlr_layer_surface_v1_try_from_wlr_surface(root)) return true;
+    }
+    return false;
+}
+
 static int handle_refresh_timer(void *data) {
     struct spiral_server *server = data;
 
@@ -2150,6 +2185,13 @@ static int handle_refresh_timer(void *data) {
     }
 
     time_t now = time(NULL);
+    if (idle_inhibited(server)) {
+        server->last_input_ts = server->is_idle ? server->last_input_ts : now;
+    } else if (server->session && !server->locked && server->cfg.lock_after_min > 0 &&
+               difftime(now, server->last_input_ts) >= server->cfg.lock_after_min * 60.0) {
+        spiral_lock(server);
+    }
+    if (server->locked) redraw(server); /* keep the lock screen clock current */
     if (!server->is_idle && server->last_input_ts > 0 &&
         difftime(now, server->last_input_ts) >= SPIRAL_IDLE_THRESHOLD_SEC) {
         int idle_sec = (int)difftime(now, server->last_input_ts);
@@ -2227,6 +2269,7 @@ int spiral_server_init(struct spiral_server *server,
 
     spiral_widgets_init(&server->widgets);
     server->widgets.notifications = &server->notify;
+    server->auth_fd = -1;
     wl_list_init(&server->layers);
     spiral_learner_init(&server->learner, &server->cfg);
     spiral_learner_load(&server->learner, server->cfg.state_path);
@@ -2287,6 +2330,14 @@ int spiral_server_init(struct spiral_server *server,
     server->layer_tree[2] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[3] = wlr_scene_tree_create(&server->scene->tree);
     server->toast_tree = wlr_scene_tree_create(&server->scene->tree);
+    server->lock_tree = wlr_scene_tree_create(&server->scene->tree);
+    static const float black[4] = {0, 0, 0, 1};
+    server->lock_rect = wlr_scene_rect_create(server->lock_tree, 0, 0, black);
+    if (!server->lock_rect) return -1;
+    wlr_scene_node_set_enabled(&server->lock_tree->node, false);
+    server->idle_inhibit = wlr_idle_inhibit_v1_create(server->wl_display);
+    if (!server->idle_inhibit) return -1;
+
     wl_list_init(&server->toplevels);
     server->activation = wlr_xdg_activation_v1_create(server->wl_display);
     if (!server->activation) return -1;
@@ -2382,6 +2433,7 @@ void spiral_server_destroy(struct spiral_server *server) {
 
     spiral_bus_finish(server);
     spiral_toast_finish(server);
+    spiral_lock_finish(server);
     spiral_xwayland_finish(server);
     if (server->child_timer) wl_event_source_remove(server->child_timer);
     if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);

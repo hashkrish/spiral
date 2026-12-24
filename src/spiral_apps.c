@@ -32,6 +32,7 @@ enum app_action_id {
     AACT_WEATHER_NOTE,
     AACT_WEB_BROWSER,
     AACT_WEB_ADD,
+    AACT_LOCK,
     AACT_NOTIFY_DND,
     AACT_NOTIFY_CLEAR
 };
@@ -650,7 +651,7 @@ static void build_cells(struct spiral_app_state *app,
         push_cell(app, ACELL_INFO, 0, DS_ICON_CLOCK, app->sys_uptime, "Uptime", "#86efd0");
         push_cell(app, ACELL_INFO, 0, DS_ICON_SETTINGS, app->sys_kernel, "Kernel", "#bba4ff");
         push_cell(app, ACELL_ACTION, AACT_EXTERNAL, DS_ICON_TERMINAL, "Monitor", "Open btop", "#89d2ff");
-        push_cell(app, ACELL_ACTION, AACT_REFRESH, DS_ICON_REFRESH, "Refresh", "Sample now", "#7ee787");
+        push_cell(app, ACELL_ACTION, AACT_LOCK, DS_ICON_LOCK, "Lock", "Super+L", "#ffca79");
         push_cell(app, ACELL_ACTION, AACT_HOME, DS_ICON_BACK, "Home", "Return", "#89d2ff");
         break;
     }
@@ -1295,6 +1296,9 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
 
     if (cell.kind == ACELL_ACTION) {
         switch (cell.value) {
+        case AACT_LOCK:
+            res.flags |= APP_RES_LOCK;
+            return res;
         case AACT_NOTIFY_DND:
         case AACT_NOTIFY_CLEAR:
             if (store && store->notifications) {

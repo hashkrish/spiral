@@ -29,6 +29,7 @@
 
 struct spiral_server;
 struct spiral_bus;
+struct wlr_idle_inhibit_manager_v1;
 struct wlr_layer_shell_v1;
 struct wlr_layer_surface_v1;
 struct wlr_xwayland;
@@ -151,10 +152,11 @@ struct spiral_server {
     struct spiral_notify_store notify;
 
     /* Scene order, bottom to top: background and bottom layers, app_tree,
-     * x_popup_tree, overlay_tree, top and overlay layers, toast_tree. */
+     * x_popup_tree, overlay_tree, top and overlay layers, toast_tree, lock_tree. */
     struct wlr_scene_tree *layer_tree[4];
     struct wlr_scene_tree *x_popup_tree;
     struct wlr_scene_tree *toast_tree;
+    struct wlr_scene_tree *lock_tree;
 
     struct wlr_layer_shell_v1 *layer_shell;
     struct wl_listener new_layer_surface;
@@ -166,6 +168,18 @@ struct spiral_server {
     struct wl_listener new_xwayland_surface;
 
     struct wl_listener layout_change;
+    struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+
+    /* Built-in lock screen */
+    bool locked;
+    bool lock_dirty;
+    bool lock_failed;
+    struct wlr_scene_rect *lock_rect;
+    struct wlr_scene_buffer *lock_buffer_node;
+    char lock_password[256];
+    size_t lock_len;
+    int auth_fd; /* -1 unless a password check is running */
+    struct wl_event_source *auth_source;
 
     struct spiral_bus *bus;
     struct wlr_scene_buffer *toast_node;
@@ -242,13 +256,20 @@ bool spiral_layer_takes_keyboard(const struct spiral_layer *layer);
 void spiral_xwayland_init(struct spiral_server *server, struct wlr_compositor *compositor);
 void spiral_xwayland_finish(struct spiral_server *server);
 
+/* spiral_lock.c */
+void spiral_lock(struct spiral_server *server);
+void spiral_lock_key(struct spiral_server *server, uint32_t mods, uint32_t keysym);
+void spiral_lock_render(struct spiral_server *server);
+void spiral_lock_geometry(struct spiral_server *server);
+void spiral_lock_finish(struct spiral_server *server);
+
 /* spiral_toast.c */
 void spiral_notifications_changed(struct spiral_server *server, uint32_t new_id);
 void spiral_toast_hide(struct spiral_server *server);
 bool spiral_toast_click(struct spiral_server *server, double x, double y);
 void spiral_toast_finish(struct spiral_server *server);
 
-/* spiral_bus.c: notification service */
+/* spiral_bus.c: notification service and logind (sleep and lock signals) */
 void spiral_bus_init(struct spiral_server *server);
 void spiral_bus_dispatch(struct spiral_server *server);
 void spiral_bus_finish(struct spiral_server *server);

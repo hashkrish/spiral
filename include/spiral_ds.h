@@ -62,7 +62,8 @@ enum spiral_ds_icon {
     DS_ICON_MUTE,
     DS_ICON_FILE,
     DS_ICON_UP_DIR,
-    DS_ICON_BELL
+    DS_ICON_BELL,
+    DS_ICON_LOCK
 };
 
 /* Pure data spec for one tile inside any Spiral screen. */

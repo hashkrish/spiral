@@ -121,6 +121,10 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
                    "Display scale: Auto or 0.50-3.00", SETTING_DOUBLE, SET_GEN_SCALE, -1);
     if (it) { it->min_val = 0.0; it->max_val = 3.0; it->step = 0.25; }
 
+    it = push_item(s, SVIEW_GENERAL, "General", "lock_after_min", "Lock after",
+                   "Idle minutes before the screen locks (0 = never)", SETTING_INT, SET_GEN_LOCK_AFTER, -1);
+    if (it) { it->min_val = 0; it->max_val = 240; it->step = 5; }
+
     push_item(s, SVIEW_GENERAL, "General", "font_family", "Font",
               "Comma-separated font stack used by Pango", SETTING_STRING, SET_GEN_FONT_FAMILY, -1);
 
@@ -297,6 +301,10 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
     case SET_GEN_SCALE:
         if (cfg->scale <= 0.0) safe_copy(out, cap, "Auto");
         else snprintf(out, cap, "%.2fx", cfg->scale);
+        break;
+    case SET_GEN_LOCK_AFTER:
+        if (cfg->lock_after_min <= 0) safe_copy(out, cap, "Never");
+        else snprintf(out, cap, "%d min", cfg->lock_after_min);
         break;
 
     case SET_LLM_PROVIDER:           safe_copy(out, cap, spiral_llm_provider_to_str(cfg->llm.provider)); break;
@@ -773,6 +781,7 @@ static void format_raw_edit_value(const struct spiral_setting_item *item,
         case SET_GEN_CELL_SIZE:     snprintf(out, cap, "%d", cfg->cell_size); break;
         case SET_GEN_CELL_GAP:          snprintf(out, cap, "%d", cfg->cell_gap); break;
         case SET_GEN_AUTO_ADD_MIN_USES: snprintf(out, cap, "%d", cfg->auto_add_min_uses); break;
+        case SET_GEN_LOCK_AFTER:        snprintf(out, cap, "%d", cfg->lock_after_min); break;
         case SET_LLM_TIMEOUT_MS:        snprintf(out, cap, "%d", cfg->llm.timeout_ms); break;
         case SET_LLM_SYNC_INTERVAL: snprintf(out, cap, "%d", cfg->llm.sync_interval_sec); break;
         case SET_THEME_BLUR:        snprintf(out, cap, "%d", cfg->theme.blur); break;
@@ -937,6 +946,14 @@ static unsigned step_item(struct spiral_settings *s,
         double next = step_scale(cfg->scale, dir);
         if (fabs(next - cfg->scale) > 1e-6) {
             cfg->scale = next;
+            chg |= SETTINGS_CHG_CONFIG;
+        }
+        break;
+    }
+    case SET_GEN_LOCK_AFTER: {
+        int next = spiral_normalize_lock_after(cfg->lock_after_min + (dir >= 0 ? 5 : -5));
+        if (next != cfg->lock_after_min) {
+            cfg->lock_after_min = next;
             chg |= SETTINGS_CHG_CONFIG;
         }
         break;
@@ -1291,6 +1308,12 @@ unsigned spiral_settings_step_edit(struct spiral_settings *s,
         s->edit_len = strlen(s->edit_buf);
         break;
     }
+    case SET_GEN_LOCK_AFTER: {
+        int v = spiral_normalize_lock_after(atoi(s->edit_buf) + (dir >= 0 ? 5 : -5));
+        snprintf(s->edit_buf, sizeof(s->edit_buf), "%d", v);
+        s->edit_len = strlen(s->edit_buf);
+        break;
+    }
     case SET_GEN_CELL_SHRINK: {
         double v = round((atof(s->edit_buf) + (dir >= 0 ? 0.01 : -0.01)) * 100.0) / 100.0;
         v = spiral_normalize_cell_shrink(v);
@@ -1468,6 +1491,16 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
         cfg->scale = spiral_normalize_scale(v);
         break;
     }
+    case SET_GEN_LOCK_AFTER: {
+        char *end = NULL;
+        long v = strtol(val, &end, 10);
+        if (end == val || v < 0 || v > 240) {
+            set_status(s, "Use 0–240", true);
+            return SETTINGS_CHG_NONE;
+        }
+        cfg->lock_after_min = (int)v;
+        break;
+    }
     case SET_GEN_FONT_FAMILY:        safe_copy(cfg->font_family, sizeof(cfg->font_family), val); break;
     case SET_GEN_WEATHER_LOCATION:   safe_copy(cfg->weather_location, sizeof(cfg->weather_location), val); break;
     case SET_GEN_NOTES_PATH:         safe_copy(cfg->notes_path, sizeof(cfg->notes_path), val); break;
@@ -1617,6 +1650,7 @@ static enum spiral_ds_icon icon_for_settings_cell(const struct spiral_settings *
         case SET_GEN_AUTO_ADD_MIN_USES:  return DS_ICON_LAUNCHER;
         case SET_THEME_WALLPAPER:        return DS_ICON_FILES;
         case SET_GEN_SCALE:              return DS_ICON_RESIZE;
+        case SET_GEN_LOCK_AFTER:         return DS_ICON_LOCK;
         case SET_THEME_CELL_SHAPE:       return DS_ICON_CUSTOM;
         case SET_THEME_OPACITY:          return DS_ICON_PALETTE;
         case SET_THEME_BLUR:             return DS_ICON_PALETTE;

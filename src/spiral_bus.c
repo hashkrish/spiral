@@ -2,18 +2,27 @@
 #include "spiral_compositor.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <systemd/sd-bus.h>
+#include <systemd/sd-login.h>
+#include <unistd.h>
 #include <wlr/util/log.h>
 
 #define NOTIFY_NAME "org.freedesktop.Notifications"
 #define NOTIFY_PATH "/org/freedesktop/Notifications"
+#define LOGIN_NAME "org.freedesktop.login1"
+#define LOGIN_PATH "/org/freedesktop/login1"
 
 struct spiral_bus {
     struct spiral_server *server;
     sd_bus *user;
+    sd_bus *system;
     struct wl_event_source *user_source;
+    struct wl_event_source *system_source;
+    struct wl_event_source *sleep_timer;
+    int inhibit_fd; /* logind delay lock, held so we can lock before sleeping */
     bool owns_notifications;
     bool dispatching;
 };
@@ -111,13 +120,16 @@ void spiral_bus_dispatch(struct spiral_server *server) {
     }
     server->notify.event_count = 0;
 
-    if (bus->user) {
+    sd_bus **buses[] = { &bus->user, &bus->system };
+    struct wl_event_source **sources[] = { &bus->user_source, &bus->system_source };
+    for (int i = 0; i < 2; i++) {
+        if (!*buses[i]) continue;
         int r;
-        while ((r = sd_bus_process(bus->user, NULL)) > 0) {}
+        while ((r = sd_bus_process(*buses[i], NULL)) > 0) {}
         if (r < 0) { /* disconnected: stop watching a dead socket */
-            if (bus->user_source) wl_event_source_remove(bus->user_source);
-            bus->user_source = NULL;
-            bus->user = sd_bus_flush_close_unref(bus->user);
+            if (*sources[i]) wl_event_source_remove(*sources[i]);
+            *sources[i] = NULL;
+            *buses[i] = sd_bus_flush_close_unref(*buses[i]);
         }
     }
     bus->dispatching = false;
@@ -126,6 +138,66 @@ void spiral_bus_dispatch(struct spiral_server *server) {
 static int handle_readable(int fd, uint32_t mask, void *data) {
     spiral_bus_dispatch(data);
     return 0;
+}
+
+static void take_inhibitor(struct spiral_bus *bus) {
+    if (bus->inhibit_fd >= 0 || !bus->system) return;
+    sd_bus_message *reply = NULL;
+    int fd = -1;
+    if (sd_bus_call_method(bus->system, LOGIN_NAME, LOGIN_PATH, LOGIN_NAME ".Manager",
+                           "Inhibit", NULL, &reply, "ssss", "sleep", "Spiral",
+                           "Lock the screen before sleep", "delay") >= 0 &&
+        sd_bus_message_read(reply, "h", &fd) >= 0)
+        bus->inhibit_fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    sd_bus_message_unref(reply);
+}
+
+static void release_inhibitor(struct spiral_bus *bus) {
+    if (bus->inhibit_fd >= 0) close(bus->inhibit_fd);
+    bus->inhibit_fd = -1;
+}
+
+/* The lock screen has had time to reach the display; let the machine sleep. */
+static int handle_sleep_timer(void *data) {
+    release_inhibitor(data);
+    return 0;
+}
+
+static int on_prepare_sleep(sd_bus_message *m, void *data, sd_bus_error *error) {
+    struct spiral_bus *bus = data;
+    int sleeping = 0;
+    if (sd_bus_message_read(m, "b", &sleeping) < 0) return 0;
+    if (sleeping) {
+        spiral_lock(bus->server);
+        if (bus->sleep_timer) wl_event_source_timer_update(bus->sleep_timer, 300);
+        else release_inhibitor(bus);
+    } else {
+        bus->server->last_input_ts = time(NULL);
+        take_inhibitor(bus);
+    }
+    return 0;
+}
+
+static int on_lock_signal(sd_bus_message *m, void *data, sd_bus_error *error) {
+    struct spiral_bus *bus = data;
+    spiral_lock(bus->server);
+    return 0;
+}
+
+static void watch_session_lock(struct spiral_bus *bus) {
+    char *id = NULL;
+    const char *session = getenv("XDG_SESSION_ID");
+    if (sd_pid_get_session(0, &id) >= 0) session = id;
+    sd_bus_message *reply = NULL;
+    const char *path = NULL;
+    if (session &&
+        sd_bus_call_method(bus->system, LOGIN_NAME, LOGIN_PATH, LOGIN_NAME ".Manager",
+                           "GetSession", NULL, &reply, "s", session) >= 0 &&
+        sd_bus_message_read(reply, "o", &path) >= 0)
+        sd_bus_match_signal(bus->system, NULL, LOGIN_NAME, path, LOGIN_NAME ".Session",
+                            "Lock", on_lock_signal, bus);
+    sd_bus_message_unref(reply);
+    free(id);
 }
 
 static struct wl_event_source *watch(struct spiral_server *server, sd_bus *bus) {
@@ -137,6 +209,7 @@ void spiral_bus_init(struct spiral_server *server) {
     struct spiral_bus *bus = calloc(1, sizeof(*bus));
     if (!bus) return;
     bus->server = server;
+    bus->inhibit_fd = -1;
     server->bus = bus;
 
     if (sd_bus_open_user(&bus->user) >= 0) {
@@ -153,14 +226,27 @@ void spiral_bus_init(struct spiral_server *server) {
         wlr_log(WLR_ERROR, "No session bus; notifications are unavailable");
     }
 
+    /* Only a real session (not nested or headless) owns suspend and locking. */
+    if (server->session && sd_bus_open_system(&bus->system) >= 0) {
+        bus->sleep_timer = wl_event_loop_add_timer(server->event_loop, handle_sleep_timer, bus);
+        sd_bus_match_signal(bus->system, NULL, LOGIN_NAME, LOGIN_PATH, LOGIN_NAME ".Manager",
+                            "PrepareForSleep", on_prepare_sleep, bus);
+        take_inhibitor(bus);
+        watch_session_lock(bus);
+        bus->system_source = watch(server, bus->system);
+    }
     spiral_bus_dispatch(server);
 }
 
 void spiral_bus_finish(struct spiral_server *server) {
     struct spiral_bus *bus = server->bus;
     if (!bus) return;
+    release_inhibitor(bus);
+    if (bus->sleep_timer) wl_event_source_remove(bus->sleep_timer);
     if (bus->user_source) wl_event_source_remove(bus->user_source);
+    if (bus->system_source) wl_event_source_remove(bus->system_source);
     sd_bus_flush_close_unref(bus->user);
+    sd_bus_flush_close_unref(bus->system);
     free(bus);
     server->bus = NULL;
 }
