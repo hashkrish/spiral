@@ -776,7 +776,8 @@ static void activate_search_rank(struct spiral_server *server, int rank) {
 
 static bool handle_spiral_nav_key(const struct spiral_layout *layout,
                                   int count, int rank, bool *pending_g,
-                                  uint32_t mods, xkb_keysym_t sym, int *out_rank);
+                                  uint32_t mods, xkb_keysym_t sym, bool vim_keys,
+                                  int *out_rank);
 
 static void handle_search_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
     bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
@@ -843,7 +844,7 @@ static void handle_search_key(struct spiral_server *server, uint32_t mods, xkb_k
 
     int next_rank = us->selected_rank;
     if (handle_spiral_nav_key(&us->layout, us->cell_count, us->selected_rank,
-                              &server->pending_g, mods, sym, &next_rank)) {
+                              &server->pending_g, mods, sym, server->cfg.vim_keys, &next_rank)) {
         if (next_rank != us->selected_rank) {
             us->selected_rank = next_rank;
             us->pointer_on_cell = false;
@@ -1094,7 +1095,8 @@ static void handle_prompt_key(struct spiral_server *server, xkb_keysym_t sym) {
 
 static bool handle_spiral_nav_key(const struct spiral_layout *layout,
                                   int count, int rank, bool *pending_g,
-                                  uint32_t mods, xkb_keysym_t sym, int *out_rank) {
+                                  uint32_t mods, xkb_keysym_t sym, bool vim_keys,
+                                  int *out_rank) {
     bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
     bool alt = (mods & WLR_MODIFIER_ALT) != 0;
     bool super = (mods & WLR_MODIFIER_LOGO) != 0;
@@ -1102,7 +1104,7 @@ static bool handle_spiral_nav_key(const struct spiral_layout *layout,
     bool plain = !ctrl && !alt && !super && !shift;
     bool no_meta = !ctrl && !alt && !super;
 
-    if (plain && sym == XKB_KEY_g) {
+    if (vim_keys && plain && sym == XKB_KEY_g) {
         if (*pending_g) {
             *pending_g = false;
             if (count > 0) *out_rank = 0;
@@ -1128,10 +1130,10 @@ static bool handle_spiral_nav_key(const struct spiral_layout *layout,
         return true;
     }
 
-    /* Spatial arrow keys and vim h/j/k/l */
+    /* Spatial arrow keys, plus opt-in vim h/j/k/l */
     int dr = (sym == XKB_KEY_Down) - (sym == XKB_KEY_Up);
     int dc = (sym == XKB_KEY_Right) - (sym == XKB_KEY_Left);
-    if (plain) {
+    if (vim_keys && plain) {
         if (sym == XKB_KEY_j) dr = 1;
         else if (sym == XKB_KEY_k) dr = -1;
         else if (sym == XKB_KEY_l) dc = 1;
@@ -1142,6 +1144,8 @@ static bool handle_spiral_nav_key(const struct spiral_layout *layout,
         *out_rank = next >= 0 ? next : rank;
         return true;
     }
+
+    if (!vim_keys) return false;
 
     /* Vim row edges (0 / ^ / $) and outermost cell (G) */
     if (no_meta && (sym == XKB_KEY_0 || sym == XKB_KEY_asciicircum)) {
@@ -1259,7 +1263,7 @@ static void handle_settings_key(struct spiral_server *server, uint32_t mods, xkb
     int rank = st->selected_rank;
     int next_rank = rank;
 
-    if (handle_spiral_nav_key(&st->layout, count, rank, &server->pending_g, mods, sym, &next_rank)) {
+    if (handle_spiral_nav_key(&st->layout, count, rank, &server->pending_g, mods, sym, server->cfg.vim_keys, &next_rank)) {
         if (next_rank != rank) {
             st->selected_rank = next_rank;
             st->pointer_on_cell = false;
@@ -1377,7 +1381,7 @@ static void handle_app_key(struct spiral_server *server, uint32_t mods, xkb_keys
     int count = app->cell_count;
     int rank = app->selected_rank;
     int next_rank = rank;
-    if (handle_spiral_nav_key(&app->layout, count, rank, &server->pending_g, mods, sym, &next_rank)) {
+    if (handle_spiral_nav_key(&app->layout, count, rank, &server->pending_g, mods, sym, server->cfg.vim_keys, &next_rank)) {
         if (next_rank != rank) {
             app->selected_rank = next_rank;
             app->pointer_on_cell = false;
@@ -1498,7 +1502,7 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         int rank = server->selected_rank;
         int next_rank = rank;
         if (handle_spiral_nav_key(&server->layout, count, rank, &server->pending_g,
-                                  mods, sym, &next_rank)) {
+                                  mods, sym, server->cfg.vim_keys, &next_rank)) {
             if (next_rank != rank) select_rank(server, next_rank, true);
             return true;
         }

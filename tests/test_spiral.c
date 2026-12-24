@@ -290,6 +290,7 @@ static void test_config_roundtrip_and_widgets(void) {
     cfg.cell_gap = 24;
     cfg.cell_shrink = 0.06;
     cfg.show_numbers = true;
+    cfg.vim_keys = true;
     cfg.weather_fetch = true;
     snprintf(cfg.weather_location, sizeof(cfg.weather_location), "Bengaluru");
     cfg.llm.provider = LLM_PROVIDER_OPENAI;
@@ -325,6 +326,7 @@ static void test_config_roundtrip_and_widgets(void) {
     assert(cfg2.cell_gap == 24);
     assert(cfg2.cell_shrink > 0.059 && cfg2.cell_shrink < 0.061);
     assert(cfg2.show_numbers == true);
+    assert(cfg2.vim_keys == true);
     assert(cfg2.weather_fetch == true);
     assert(strcmp(cfg2.weather_location, "Bengaluru") == 0);
     assert(cfg2.llm.provider == LLM_PROVIDER_OPENAI);
@@ -458,11 +460,21 @@ static void test_settings_search_and_editing(void) {
     /* Default numbering is off (opt-in) */
     assert(cfg.show_numbers == false);
 
-    /* Navigate into General -> 18-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers & auto_add settings */
+    /* Navigate into General -> 19-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
     spiral_settings_set_view(&st, &cfg, SVIEW_GENERAL, -1);
-    assert(st.cell_count == 18);
+    assert(st.cell_count == 19);
     spiral_settings_compute_layout(&st, &cfg, 1280, 800);
-    assert(st.layout.cell_count == 18);
+    assert(st.layout.cell_count == 19);
+
+    /* Vim motions are off by default (opt-in) and toggle from Settings */
+    assert(cfg.vim_keys == false);
+    spiral_settings_set_search(&st, &cfg, "vim_keys");
+    assert(st.match_count == 1);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.vim_keys == true);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.vim_keys == false);
+    spiral_settings_clear_search(&st, &cfg);
 
     /* Toggle show_numbers via search */
     spiral_settings_set_search(&st, &cfg, "show_numbers");

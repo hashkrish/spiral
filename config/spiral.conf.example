@@ -11,6 +11,8 @@ cell_gap = -1
 cell_shrink = 0.04
 # Show 1-9 rank keycaps on tiles (off by default)
 show_numbers = false
+# Vim motions h/j/k/l, 0/^/$ and gg/G (off by default)
+vim_keys = false
 # Automatically add frequently used apps to Home spiral (with real app icons)
 auto_add_apps = true
 # Opens/focus switches (or minutes of dwell time) before auto-adding (1-20)

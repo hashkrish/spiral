@@ -89,6 +89,7 @@ struct spiral_config {
     int cell_gap;     /* -1 = auto, or fixed gap [0..64] */
     double cell_shrink; /* Per-step spiral size reduction [0.00..0.10] */
     bool show_numbers; /* Opt-in 1..9 rank keycaps (default false) */
+    bool vim_keys;     /* Opt-in vim motions h/j/k/l, 0/^/$, gg/G (default false) */
     bool auto_add_apps; /* Automatically promote frequently used apps to Home */
     int auto_add_min_uses; /* Opens/focus switches (or minutes of dwell) before auto-adding [1..20] */
     bool weather_fetch;

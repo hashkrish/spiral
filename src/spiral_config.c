@@ -306,6 +306,7 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     cfg->cell_gap = -1;
     cfg->cell_shrink = 0.04;
     cfg->show_numbers = false;
+    cfg->vim_keys = false;
     cfg->auto_add_apps = true;
     cfg->auto_add_min_uses = 3;
     cfg->weather_fetch = false;
@@ -543,6 +544,7 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
             else if (strcmp(key, "cell_gap") == 0) cfg->cell_gap = spiral_normalize_cell_gap(atoi(val));
             else if (strcmp(key, "cell_shrink") == 0) cfg->cell_shrink = spiral_normalize_cell_shrink(atof(val));
             else if (strcmp(key, "show_numbers") == 0) cfg->show_numbers = parse_bool(val, false);
+            else if (strcmp(key, "vim_keys") == 0) cfg->vim_keys = parse_bool(val, false);
             else if (strcmp(key, "auto_add_apps") == 0) cfg->auto_add_apps = parse_bool(val, true);
             else if (strcmp(key, "auto_add_min_uses") == 0) {
                 int mu = atoi(val);
@@ -640,6 +642,7 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "cell_gap = %d\n", spiral_normalize_cell_gap(cfg->cell_gap));
     fprintf(fp, "cell_shrink = %.2f\n", spiral_normalize_cell_shrink(cfg->cell_shrink));
     fprintf(fp, "show_numbers = %s\n", cfg->show_numbers ? "true" : "false");
+    fprintf(fp, "vim_keys = %s\n", cfg->vim_keys ? "true" : "false");
     fprintf(fp, "auto_add_apps = %s\n", cfg->auto_add_apps ? "true" : "false");
     fprintf(fp, "auto_add_min_uses = %d\n",
             cfg->auto_add_min_uses < 1 ? 1 : (cfg->auto_add_min_uses > 20 ? 20 : cfg->auto_add_min_uses));

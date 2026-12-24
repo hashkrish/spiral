@@ -47,12 +47,15 @@ Tile order starts at the center, moves right, then winds counterclockwise. The o
 
 Use the arrow keys to move in a direction or **Tab** to follow the spiral. Number keys work even when their labels are hidden. Turn on **Settings → General → Numbers** to see them.
 
+Vim keys are off by default. Turn on **Settings → General → Vim keys** (or set `vim_keys = true`) to use them.
+
 | Action | Keys or mouse |
 | --- | --- |
-| Move left, down, up, right | Arrow keys or `h`, `j`, `k`, `l` |
+| Move left, down, up, right | Arrow keys, or `h`, `j`, `k`, `l` with Vim keys |
 | Next or previous tile in spiral order | `Tab` / `Shift+Tab` or `Ctrl+n` / `Ctrl+p` |
-| First or last tile in the current row | `0` or `^` / `$` |
-| Center or last tile | `Home` or `gg` / `G` |
+| First or last tile in the current row | `0` or `^` / `$` (Vim keys) |
+| Center tile | `Home`, or `gg` with Vim keys |
+| Last tile | `G` (Vim keys) |
 | Activate a tile | Left-click, `Enter`, or `Space` |
 | Activate by position | `1`–`9` (`1` is the center, `2` is the tile to its right) |
 | Cancel an edit, clear a filter, or go back one level | `Esc` or click outside the spiral |
@@ -118,6 +121,7 @@ In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value
 | `[general]` | `cell_gap` | `-1` | Automatic spacing or 0–64 px. |
 | `[general]` | `cell_shrink` | `0.04` | Set how quickly tiles shrink outward, from 0 to 0.10. Use 0 for equal sizes. |
 | `[general]` | `show_numbers` | `false` | Show position labels on the first nine tiles. |
+| `[general]` | `vim_keys` | `false` | Enable Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`). |
 | `[theme]` | `cell_shape` | `rounded` | `rounded`, `square`, `squircle`, `circle`, `diamond`, `hexagon`, or `octagon`. |
 | `[theme]` | `wallpaper` | Unset | Image path, including paths starting with `~/`. |
 | `[theme]` | `opacity` | `0.82` | Tile opacity from 0.20 to 1.00. |

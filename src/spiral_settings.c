@@ -107,6 +107,9 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
     push_item(s, SVIEW_GENERAL, "General", "show_numbers", "Numbers",
               "Show 1-9 spiral rank keycaps on tiles", SETTING_BOOL, SET_GEN_SHOW_NUMBERS, -1);
 
+    push_item(s, SVIEW_GENERAL, "General", "vim_keys", "Vim keys",
+              "Move with h/j/k/l, 0/^/$ and gg/G", SETTING_BOOL, SET_GEN_VIM_KEYS, -1);
+
     push_item(s, SVIEW_GENERAL, "General", "auto_add_apps", "Auto-add",
               "Add frequently used apps to Home automatically", SETTING_BOOL, SET_GEN_AUTO_ADD_APPS, -1);
 
@@ -275,6 +278,7 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
         break;
     case SET_GEN_CELL_SHRINK:        snprintf(out, cap, "%.2f", cfg->cell_shrink); break;
     case SET_GEN_SHOW_NUMBERS:       safe_copy(out, cap, cfg->show_numbers ? "On" : "Off"); break;
+    case SET_GEN_VIM_KEYS:           safe_copy(out, cap, cfg->vim_keys ? "On" : "Off"); break;
     case SET_GEN_AUTO_ADD_APPS:      safe_copy(out, cap, cfg->auto_add_apps ? "On" : "Off"); break;
     case SET_GEN_AUTO_ADD_MIN_USES:  snprintf(out, cap, "%d use%s", cfg->auto_add_min_uses, cfg->auto_add_min_uses == 1 ? "" : "s"); break;
     case SET_GEN_FONT_FAMILY:        safe_copy(out, cap, cfg->font_family); break;
@@ -942,6 +946,10 @@ static unsigned step_item(struct spiral_settings *s,
     }
     case SET_GEN_SHOW_NUMBERS:
         cfg->show_numbers = !cfg->show_numbers;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_GEN_VIM_KEYS:
+        cfg->vim_keys = !cfg->vim_keys;
         chg |= SETTINGS_CHG_CONFIG;
         break;
     case SET_GEN_AUTO_ADD_APPS:

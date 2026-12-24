@@ -23,7 +23,7 @@ Reference screenshot: [docs/preview.png](docs/preview.png).
 
 Every spiral view shares the same controls:
 
-- **Arrow keys / Vim `h`, `j`, `k`, `l`**: Move spatially across the spiral (`spiral_move_rank()`), wrapping at outer edges. Do not steal lowercase `h`/`j`/`k`/`l` on the Home spiral for non-motion actions.
+- **Arrow keys / Vim `h`, `j`, `k`, `l`**: Move spatially across the spiral (`spiral_move_rank()`), wrapping at outer edges. All Vim motions are **off by default** and opt-in via `vim_keys = true`; arrow keys always work. Do not steal lowercase `h`/`j`/`k`/`l` on the Home spiral for non-motion actions.
 - **Vim jumps**: `0`/`^` and `$` move to the leftmost/rightmost visible cell in the current row (`spiral_row_edge_rank()`); `gg` jumps to center (`rank 0`); `G` jumps to the last visible cell (`count - 1`).
 - **`Ctrl+n` / `Ctrl+p` and `Tab` / `Shift+Tab`**: Step forward/backward along spiral order (`spiral_step_rank()`). During active search (`/`), the border highlight automatically moves to the highest-priority match (`rank 1` when matches exist), `Enter` selects the highlighted match directly, `Ctrl+n` advances through matches, and **`Ctrl+p` returns focus to the center `Search` cell (`rank 0`)** in typing mode.
 - **`1`–`9`**: Quick-activate by spiral rank (`1` = center, `2` = right, `3` = up-right, ...). Keycaps are **hidden by default** and opt-in via `show_numbers = true`.
@@ -69,7 +69,7 @@ Every spiral view shares the same controls:
 - **Creating a new Spiral app**:
   1. Add an `enum spiral_app_kind` entry and pure-C state/actions in `spiral_apps.c` (or its own `spiral_core` module).
   2. Emit a `struct spiral_screen_spec` with `rank 0` as the center hub (`spiral_ds_icon`, concise `title` + `subline`, optional `meter` / `has_dot` / `is_color` / `is_path`), and lay out active tiles via `spiral_layout_ui(..., app->cell_count, width, height, cfg->cell_size, cfg->cell_shrink, cfg->cell_gap)`.
-  3. Support `/` search in the center cell (hiding mismatches), Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`), `Ctrl+n/p` / `Tab`, `Enter`/`Space`, and `Esc` layered back.
+  3. Support `/` search in the center cell (hiding mismatches), opt-in Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`, gated on `cfg->vim_keys`), `Ctrl+n/p` / `Tab`, `Enter`/`Space`, and `Esc` layered back.
   4. Render strictly through `spiral_ui_render_screen()` / `spiral_render_screen_buffer()` — never duplicate tile or icon drawing code.
   5. Shell-escape dynamic arguments with `spiral_shell_quote()` and write files atomically (`.tmp` + `rename`).
 - **Included essential Spiral apps**: `Settings`, `Clock`, `System`, `Notes`, `Media`, `Network`, `Files`, `Apps`, `Weather`, and `Web` (Bookmarks). `Terminal` and custom widgets launch their configured external commands directly.
