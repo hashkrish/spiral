@@ -367,6 +367,23 @@ static void fill_widget_weather(struct spiral_widget_snapshot *snap,
     snap->urgency = 0.22;
 }
 
+static void fill_widget_notifications(struct spiral_widget_snapshot *snap,
+                                      const struct spiral_notify_store *n) {
+    int count = n ? n->count : 0;
+    if (count) {
+        snprintf(snap->headline, sizeof(snap->headline), "%d notification%s", count, count == 1 ? "" : "s");
+        safe_copy(snap->subline, sizeof(snap->subline), n->items[0].summary);
+        for (int i = 0; i < count; i++) snap->is_alert |= n->items[i].critical;
+        snap->urgency = snap->is_alert ? 0.90 : 0.55;
+    } else {
+        safe_copy(snap->headline, sizeof(snap->headline), "No notifications");
+        safe_copy(snap->subline, sizeof(snap->subline),
+                  n && n->do_not_disturb ? "Do not disturb" : "All clear");
+        snap->urgency = 0.10;
+    }
+    safe_copy(snap->badge, sizeof(snap->badge), "Inbox");
+}
+
 static void fill_widget_ai(struct spiral_widget_snapshot *snap,
                            const struct spiral_widget_store *store,
                            const struct spiral_config *cfg,
@@ -430,6 +447,7 @@ void spiral_widgets_refresh(struct spiral_widget_store *store,
         case WIDGET_FILES: fill_widget_files(snap); break;
         case WIDGET_LAUNCHER: fill_widget_launcher(snap); break;
         case WIDGET_WEATHER: fill_widget_weather(snap, &store->sys, cfg); break;
+        case WIDGET_NOTIFICATIONS: fill_widget_notifications(snap, store->notifications); break;
         case WIDGET_AI: fill_widget_ai(snap, store, cfg, interaction_count); break;
         case WIDGET_SETTINGS:
             safe_copy(snap->headline, sizeof(snap->headline), "Settings");

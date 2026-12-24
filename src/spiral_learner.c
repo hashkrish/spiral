@@ -126,6 +126,7 @@ static double prior_for_kind(enum spiral_widget_kind kind, int hour) {
     case WIDGET_WEB: return work ? 0.64 : 0.60;
     case WIDGET_AI: return 0.62;
     case WIDGET_NETWORK: return 0.50;
+    case WIDGET_NOTIFICATIONS: return 0.48;
     case WIDGET_FILES: return work ? 0.52 : 0.38;
     case WIDGET_MEDIA: return evening ? 0.68 : 0.32;
     case WIDGET_WEATHER: return morning ? 0.70 : 0.36;
@@ -418,6 +419,9 @@ void spiral_learner_apply_prompt(struct spiral_learner *l, const struct spiral_c
                 break;
             case WIDGET_CLOCK:
                 hit = contains_ci(prompt, "time") || contains_ci(prompt, "schedule") || contains_ci(prompt, "meeting");
+                break;
+            case WIDGET_NOTIFICATIONS:
+                hit = contains_ci(prompt, "notif") || contains_ci(prompt, "alert") || contains_ci(prompt, "message");
                 break;
             case WIDGET_FILES:
                 hit = contains_ci(prompt, "file") || contains_ci(prompt, "folder") || contains_ci(prompt, "download");

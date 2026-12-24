@@ -2,6 +2,7 @@
 #define SPIRAL_WIDGETS_H
 
 #include "spiral_config.h"
+#include "spiral_notify.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -47,6 +48,7 @@ struct spiral_widget_store {
     char ai_last_prompt[SPIRAL_STR_MED];
     char ai_status[SPIRAL_STR_MED];
     bool llm_online;
+    struct spiral_notify_store *notifications; /* NULL outside the compositor */
 };
 
 void spiral_widgets_init(struct spiral_widget_store *store);

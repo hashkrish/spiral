@@ -2,6 +2,7 @@
 #include "spiral_config.h"
 #include "spiral_layout.h"
 #include "spiral_llm.h"
+#include "spiral_notify.h"
 #include "spiral_learner.h"
 #include "spiral_search.h"
 #include "spiral_settings.h"
@@ -158,7 +159,7 @@ static void test_sparse_spiral(void) {
 static void test_learner_ranking_and_persistence(void) {
     struct spiral_config cfg;
     spiral_config_init_defaults(&cfg);
-    assert(cfg.widget_count == 12);
+    assert(cfg.widget_count == 13);
 
     struct spiral_widget_store widgets;
     spiral_widgets_init(&widgets);
@@ -311,9 +312,9 @@ static void test_config_roundtrip_and_widgets(void) {
     char new_id[SPIRAL_STR_SMALL];
     assert(spiral_config_add_custom_widget(&cfg, new_id, sizeof(new_id)));
     assert(strcmp(new_id, "custom_1") == 0);
-    assert(cfg.widget_count == 13);
-    snprintf(cfg.widgets[12].title, sizeof(cfg.widgets[12].title), "Editor");
-    snprintf(cfg.widgets[12].app_cmd, sizeof(cfg.widgets[12].app_cmd), "foot -e nvim");
+    assert(cfg.widget_count == 14);
+    snprintf(cfg.widgets[13].title, sizeof(cfg.widgets[13].title), "Editor");
+    snprintf(cfg.widgets[13].app_cmd, sizeof(cfg.widgets[13].app_cmd), "foot -e nvim");
     assert(!spiral_config_remove_widget(&cfg, 0)); /* Built-in cannot be removed */
 
     assert(spiral_config_save(&cfg, tmp));
@@ -342,12 +343,12 @@ static void test_config_roundtrip_and_widgets(void) {
     assert(cfg2.theme.cell_shape == CELL_SHAPE_HEXAGON);
     assert(cfg2.theme.opacity > 0.71 && cfg2.theme.opacity < 0.73);
     assert(cfg2.theme.blur == 20);
-    assert(cfg2.widget_count == 13);
-    assert(strcmp(cfg2.widgets[12].id, "custom_1") == 0);
-    assert(strcmp(cfg2.widgets[12].title, "Editor") == 0);
+    assert(cfg2.widget_count == 14);
+    assert(strcmp(cfg2.widgets[13].id, "custom_1") == 0);
+    assert(strcmp(cfg2.widgets[13].title, "Editor") == 0);
 
-    assert(spiral_config_remove_widget(&cfg2, 12));
-    assert(cfg2.widget_count == 12);
+    assert(spiral_config_remove_widget(&cfg2, 13));
+    assert(cfg2.widget_count == 13);
     unlink(tmp);
     printf("PASS: test_config_roundtrip_and_widgets\n");
 }
@@ -978,8 +979,8 @@ static void test_auto_add_apps(void) {
 
     int added = spiral_learner_auto_add_apps(&l, &cfg, desktops, 4, now + 300);
     assert(added == 2);
-    assert(cfg.widget_count == 14);
-    assert(l.count == 14);
+    assert(cfg.widget_count == 15);
+    assert(l.count == 15);
 
     int spotify_idx = -1, code_idx = -1;
     for (size_t i = 0; i < cfg.widget_count; i++) {
@@ -1013,7 +1014,7 @@ static void test_auto_add_apps(void) {
     assert(spiral_config_load(&cfg2, cfg_path));
     assert(cfg2.auto_add_apps == true);
     assert(cfg2.auto_add_min_uses == 2);
-    assert(cfg2.widget_count == 14);
+    assert(cfg2.widget_count == 15);
     assert(cfg2.widgets[spotify_idx].auto_added == true);
     assert(strcmp(cfg2.widgets[spotify_idx].icon_name, "spotify") == 0);
 
@@ -1040,7 +1041,7 @@ static void test_auto_add_apps(void) {
 
     /* Ranking works cleanly with auto-added apps */
     spiral_learner_rank(&l2, &cfg2, &store, now + 410);
-    assert(l2.ranked_count == 14);
+    assert(l2.ranked_count == 15);
 
     unlink(cfg_path);
     unlink(db_path);
@@ -1111,6 +1112,61 @@ static void test_security_boundaries(void) {
     puts("PASS: test_security_boundaries");
 }
 
+static void test_notifications(void) {
+    static struct spiral_notify_store s;
+    memset(&s, 0, sizeof(s));
+    uint32_t a = spiral_notify_add(&s, 0, "Mail", "First", "body", false, true, 100);
+    uint32_t b = spiral_notify_add(&s, 0, "Chat", "Second", "", true, false, 101);
+    assert(a && b && a != b && s.count == 2 && s.items[0].id == b);
+
+    /* Replacing keeps the id and position. */
+    assert(spiral_notify_add(&s, a, "Mail", "Updated", "", false, true, 102) == a);
+    assert(s.count == 2 && strcmp(s.items[1].summary, "Updated") == 0);
+
+    /* Activating a default action reports it, then the dismissal. */
+    spiral_notify_activate(&s, a);
+    assert(s.count == 1 && s.event_count == 2);
+    assert(s.events[0].id == a && s.events[0].reason == 0);
+    assert(s.events[1].reason == NOTIFY_DISMISSED);
+    assert(!spiral_notify_close(&s, a, NOTIFY_DISMISSED));
+
+    /* The store is bounded; the oldest entry expires. */
+    s.event_count = 0;
+    for (int i = 0; i < SPIRAL_NOTIFY_MAX + 3; i++)
+        spiral_notify_add(&s, 0, "Spam", "x", "", false, false, 200 + i);
+    assert(s.count == SPIRAL_NOTIFY_MAX && !spiral_notify_find(&s, b));
+    assert(s.events[0].reason == NOTIFY_EXPIRED);
+    spiral_notify_clear(&s);
+    assert(s.count == 0);
+
+    /* Truncation never splits a UTF-8 sequence. */
+    char small[4];
+    spiral_notify_copy(small, sizeof(small), "ab\xc3\xa9");
+    assert(strcmp(small, "ab") == 0);
+
+    /* The Notifications app lists, searches and dismisses entries. */
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    struct spiral_widget_store store;
+    spiral_widgets_init(&store);
+    store.notifications = &s;
+    spiral_notify_add(&s, 0, "Mail", "Invoice", "due today", false, false, 300);
+    static struct spiral_app_state app;
+    memset(&app, 0, sizeof(app));
+    spiral_apps_open(&app, SPIRAL_APP_NOTIFICATIONS, &cfg, &store);
+    assert(app.cell_count == 5); /* hub, quiet, clear, entry, home */
+    assert(app.cells[3].kind == ACELL_NOTIFICATION);
+    struct spiral_app_result r = spiral_apps_activate_rank(&app, &cfg, &store, 1);
+    assert((r.flags & APP_RES_NOTIFY) && s.do_not_disturb);
+    spiral_apps_begin_search(&app);
+    spiral_apps_input_append(&app, &cfg, &store, "due");
+    assert(app.match_count == 1 && app.cell_count == 2);
+    r = spiral_apps_secondary_rank(&app, &cfg, &store, 1, true);
+    assert((r.flags & APP_RES_NOTIFY) && s.count == 0);
+
+    printf("PASS: test_notifications\n");
+}
+
 static void test_display_settings(void) {
     struct spiral_config cfg, loaded;
     spiral_config_init_defaults(&cfg);
@@ -1139,6 +1195,7 @@ int main(void) {
     test_design_system_essential_apps();
     test_universal_search();
     test_auto_add_apps();
+    test_notifications();
     test_display_settings();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;

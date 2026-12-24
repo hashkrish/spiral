@@ -15,7 +15,8 @@ static void print_usage(const char *prog) {
            "  -s, --startup <cmd>    Run command once compositor starts\n"
            "      --settings         Open directly into the Settings app\n"
            "  -a, --app <name>       Open essential app (clock, system, notes, media,\n"
-           "                         network, files, apps, weather, web, settings)\n"
+           "                         network, files, apps, weather, web, notifications,\n"
+           "                         settings)\n"
            "  -h, --help             Show this help\n\n"
            "Controls:\n"
            "  Arrows                 Move spatially\n"
@@ -33,6 +34,7 @@ static void print_usage(const char *prog) {
            "  1..9                   Quick-launch by spiral rank (keycaps opt-in)\n"
            "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
            "  Alt+Tab                Cycle open applications\n"
+           "  Super+N                Open notifications\n"
            "  Alt+C / Super+C        Close active application\n"
            "  Alt+Shift+Q            Quit Spiral\n"
            "  Ctrl+Alt+F1..F12       Switch to another TTY\n",

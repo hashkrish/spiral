@@ -16,6 +16,7 @@ pkg_check_modules(CURL REQUIRED libcurl>=7.85.0)
 pkg_check_modules(JSONC REQUIRED json-c)
 pkg_check_modules(SQLITE3 REQUIRED sqlite3)
 pkg_check_modules(PIXMAN REQUIRED pixman-1)
+pkg_check_modules(SYSTEMD REQUIRED libsystemd)
 pkg_check_modules(XCB REQUIRED xcb xcb-icccm)
 pkg_check_modules(GDK_PIXBUF gdk-pixbuf-2.0)
 
@@ -52,6 +53,7 @@ add_library(spiral_core STATIC
     src/spiral_settings.c
     src/spiral_apps.c
     src/spiral_search.c
+    src/spiral_notify.c
 )
 
 target_include_directories(spiral_core PUBLIC
@@ -107,6 +109,8 @@ add_executable(spiral
     src/spiral_compositor.c
     src/spiral_layer.c
     src/spiral_xwayland.c
+    src/spiral_toast.c
+    src/spiral_bus.c
     "${XDG_SHELL_PROTOCOL_H}"
     "${LAYER_SHELL_PROTOCOL_H}"
 )
@@ -120,6 +124,7 @@ target_include_directories(spiral PRIVATE
     ${CAIRO_INCLUDE_DIRS}
     ${PANGOCAIRO_INCLUDE_DIRS}
     ${PIXMAN_INCLUDE_DIRS}
+    ${SYSTEMD_INCLUDE_DIRS}
     ${XCB_INCLUDE_DIRS}
 )
 
@@ -141,6 +146,7 @@ target_link_libraries(spiral PRIVATE
     ${CAIRO_LIBRARIES}
     ${PANGOCAIRO_LIBRARIES}
     ${PIXMAN_LIBRARIES}
+    ${SYSTEMD_LIBRARIES}
     ${XCB_LIBRARIES}
     Threads::Threads
     m

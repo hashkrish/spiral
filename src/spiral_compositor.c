@@ -395,6 +395,10 @@ static void apply_app_result(struct spiral_server *server, struct spiral_app_res
     } else if (res.flags & APP_RES_REFRESH_SYS) {
         refresh_widgets(server);
     }
+    if (res.flags & APP_RES_NOTIFY) {
+        refresh_widgets(server);
+        spiral_notifications_changed(server, 0);
+    }
     if ((res.flags & APP_RES_EXEC) && res.exec_cmd[0]) {
         if (server->app.kind == SPIRAL_APP_LAUNCHER) {
             const char *app_label = res.app_name[0] ? res.app_name : res.exec_cmd;
@@ -973,6 +977,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     note_user_activity(server);
 
     bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) return;
+
     double sx = 0, sy = 0;
     struct wlr_surface *surface = surface_under_cursor(server, &sx, &sy);
     if (pressed) {
@@ -1582,6 +1588,11 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         return true;
     }
 
+    if (super && !ctrl && !alt && (sym == XKB_KEY_n || sym == XKB_KEY_N)) {
+        show_app(server, SPIRAL_APP_NOTIFICATIONS);
+        return true;
+    }
+
     if (server->app_visible) {
         handle_app_key(server, mods, sym);
         return true;
@@ -2018,6 +2029,7 @@ static void outputs_changed(struct spiral_server *server) {
         wlr_output_effective_resolution(out->wlr_output, &out->width, &out->height);
     }
     spiral_arrange_outputs(server);
+    spiral_toast_hide(server);
     server->home_dirty = true;
     server->settings_dirty = server->settings_visible;
     server->app_dirty = server->app_visible;
@@ -2109,6 +2121,7 @@ static int handle_children(void *data) {
     while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
         changed |= spiral_media_complete(pid, status);
     if (changed) redraw(server);
+    spiral_bus_dispatch(server);
     wl_event_source_timer_update(server->child_timer, spiral_media_poll() ? 30 : 250);
     return 0;
 }
@@ -2213,6 +2226,7 @@ int spiral_server_init(struct spiral_server *server,
     }
 
     spiral_widgets_init(&server->widgets);
+    server->widgets.notifications = &server->notify;
     wl_list_init(&server->layers);
     spiral_learner_init(&server->learner, &server->cfg);
     spiral_learner_load(&server->learner, server->cfg.state_path);
@@ -2272,6 +2286,7 @@ int spiral_server_init(struct spiral_server *server,
     server->overlay_tree = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[2] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[3] = wlr_scene_tree_create(&server->scene->tree);
+    server->toast_tree = wlr_scene_tree_create(&server->scene->tree);
     wl_list_init(&server->toplevels);
     server->activation = wlr_xdg_activation_v1_create(server->wl_display);
     if (!server->activation) return -1;
@@ -2331,6 +2346,7 @@ int spiral_server_init(struct spiral_server *server,
     server->save_timer = wl_event_loop_add_timer(server->event_loop, handle_save_timer, server);
     wl_event_source_timer_update(server->save_timer, 15000);
 
+    spiral_bus_init(server);
     return 0;
 }
 
@@ -2364,6 +2380,8 @@ void spiral_server_destroy(struct spiral_server *server) {
     spiral_llm_destroy(&server->llm);
     spiral_ui_clear_wallpaper_cache();
 
+    spiral_bus_finish(server);
+    spiral_toast_finish(server);
     spiral_xwayland_finish(server);
     if (server->child_timer) wl_event_source_remove(server->child_timer);
     if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);

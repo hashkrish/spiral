@@ -441,6 +441,17 @@ void spiral_ui_draw_icon(cairo_t *cr, enum spiral_ds_icon icon,
         cairo_line_to(cr, cx - r * 0.12, cy + r * 0.56);
         cairo_stroke(cr);
         break;
+    case DS_ICON_BELL:
+        cairo_new_path(cr);
+        cairo_move_to(cr, cx - s * 0.36, cy + s * 0.22);
+        cairo_curve_to(cr, cx - s * 0.20, cy + s * 0.06, cx - s * 0.30, cy - s * 0.38, cx, cy - s * 0.38);
+        cairo_curve_to(cr, cx + s * 0.30, cy - s * 0.38, cx + s * 0.20, cy + s * 0.06, cx + s * 0.36, cy + s * 0.22);
+        cairo_close_path(cr);
+        cairo_stroke(cr);
+        cairo_new_path(cr);
+        cairo_arc(cr, cx, cy + s * 0.30, s * 0.10, 0, M_PI);
+        cairo_stroke(cr);
+        break;
     case DS_ICON_UP_DIR:
         cairo_move_to(cr, cx, cy + r * 0.72);
         cairo_line_to(cr, cx, cy - r * 0.64);

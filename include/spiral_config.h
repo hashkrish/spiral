@@ -23,6 +23,7 @@ enum spiral_widget_kind {
     WIDGET_WEATHER,
     WIDGET_AI,
     WIDGET_SETTINGS,
+    WIDGET_NOTIFICATIONS,
     WIDGET_CUSTOM
 };
 

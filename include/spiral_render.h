@@ -32,6 +32,10 @@ struct wlr_buffer *spiral_render_screen_buffer(int width, int height,
 /* Device pixels per logical pixel for every buffer rendered afterwards. */
 void spiral_render_set_scale(double scale);
 
+/* A single notification tile on a transparent background. */
+struct wlr_buffer *spiral_render_toast(int side, const struct spiral_config *cfg,
+                                       const struct spiral_tile_spec *tile);
+
 /* Render the Home spiral UI into a new wlr_buffer (caller calls wlr_buffer_drop). */
 struct wlr_buffer *spiral_render_home(const struct spiral_render_state *state);
 

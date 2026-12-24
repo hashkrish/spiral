@@ -863,7 +863,7 @@ static int next_widget_kind(int cur, int dir) {
         WIDGET_CLOCK, WIDGET_SYSTEM, WIDGET_NOTES, WIDGET_TERMINAL,
         WIDGET_MEDIA, WIDGET_WEB, WIDGET_NETWORK, WIDGET_FILES,
         WIDGET_LAUNCHER, WIDGET_WEATHER, WIDGET_AI, WIDGET_SETTINGS,
-        WIDGET_CUSTOM
+        WIDGET_NOTIFICATIONS, WIDGET_CUSTOM
     };
     int n = (int)(sizeof(kinds) / sizeof(kinds[0]));
     int pos = 0;

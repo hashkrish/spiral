@@ -31,7 +31,9 @@ enum app_action_id {
     AACT_WEATHER_FETCH,
     AACT_WEATHER_NOTE,
     AACT_WEB_BROWSER,
-    AACT_WEB_ADD
+    AACT_WEB_ADD,
+    AACT_NOTIFY_DND,
+    AACT_NOTIFY_CLEAR
 };
 
 static void safe_copy(char *dst, size_t cap, const char *src) {
@@ -170,6 +172,7 @@ enum spiral_app_kind spiral_app_kind_for_widget(enum spiral_widget_kind kind) {
     case WIDGET_FILES:    return SPIRAL_APP_FILES;
     case WIDGET_LAUNCHER: return SPIRAL_APP_LAUNCHER;
     case WIDGET_WEATHER:  return SPIRAL_APP_WEATHER;
+    case WIDGET_NOTIFICATIONS: return SPIRAL_APP_NOTIFICATIONS;
     case WIDGET_WEB:      return SPIRAL_APP_WEB;
     default:              return SPIRAL_APP_NONE;
     }
@@ -185,6 +188,7 @@ enum spiral_app_kind spiral_app_kind_from_name(const char *name) {
     if (strcasecmp(name, "files") == 0) return SPIRAL_APP_FILES;
     if (strcasecmp(name, "apps") == 0 || strcasecmp(name, "launcher") == 0) return SPIRAL_APP_LAUNCHER;
     if (strcasecmp(name, "weather") == 0) return SPIRAL_APP_WEATHER;
+    if (strcasecmp(name, "notifications") == 0) return SPIRAL_APP_NOTIFICATIONS;
     if (strcasecmp(name, "web") == 0 || strcasecmp(name, "bookmarks") == 0) return SPIRAL_APP_WEB;
     return SPIRAL_APP_NONE;
 }
@@ -200,6 +204,7 @@ const char *spiral_app_kind_name(enum spiral_app_kind kind) {
     case SPIRAL_APP_LAUNCHER: return "Apps";
     case SPIRAL_APP_WEATHER:  return "Weather";
     case SPIRAL_APP_WEB:      return "Web";
+    case SPIRAL_APP_NOTIFICATIONS: return "Notifications";
     default:                  return "Home";
     }
 }
@@ -721,6 +726,48 @@ static void build_cells(struct spiral_app_state *app,
         push_cell(app, ACELL_ACTION, AACT_HOME, DS_ICON_BACK, "Home", "Return", "#89d2ff");
         break;
     }
+    case SPIRAL_APP_NOTIFICATIONS: {
+        const struct spiral_notify_store *ns = store ? store->notifications : NULL;
+        int total = ns ? ns->count : 0;
+        app->cells[0].spec.icon = filtering ? DS_ICON_SEARCH : DS_ICON_BELL;
+        safe_copy(app->cells[0].spec.title, sizeof(app->cells[0].spec.title),
+                  filtering ? "Search" : "Inbox");
+        if (!filtering) {
+            bool dnd = ns && ns->do_not_disturb;
+            push_cell(app, ACELL_ACTION, AACT_NOTIFY_DND, DS_ICON_BELL, "Quiet",
+                      dnd ? "No popups" : "Popups on", "#bba4ff");
+            app->cells[app->cell_count - 1].spec.has_dot = true;
+            app->cells[app->cell_count - 1].spec.dot_ok = !dnd;
+            push_cell(app, ACELL_ACTION, AACT_NOTIFY_CLEAR, DS_ICON_CLOSE, "Clear",
+                      "Dismiss all", "#ffab81");
+        }
+        for (int i = 0; i < total; i++) {
+            const struct spiral_notification *n = &ns->items[i];
+            if (!matches_query(n->summary, n->app, app->search_query) &&
+                !matches_query(n->body, n->app, app->search_query)) continue;
+            app->match_count++;
+            if (app->cell_count >= SPIRAL_MAX_CELLS - (filtering ? 0 : 1)) continue;
+            char when[16], sub[SPIRAL_STR_MED];
+            struct tm tm_n;
+            localtime_r(&n->when, &tm_n);
+            strftime(when, sizeof(when), "%H:%M", &tm_n);
+            snprintf(sub, sizeof(sub), "%s · %s", n->app[0] ? n->app : "App", when);
+            push_cell(app, ACELL_NOTIFICATION, (int)n->id, DS_ICON_BELL, n->summary, sub, "#ffd76e");
+            struct spiral_tile_spec *sp = &app->cells[app->cell_count - 1].spec;
+            sp->is_alert = n->critical;
+            safe_copy(sp->preview_text, sizeof(sp->preview_text), n->body);
+        }
+        if (filtering) {
+            snprintf(app->cells[0].spec.subline, sizeof(app->cells[0].spec.subline),
+                     app->match_count ? "%zu match%s" : "No matches",
+                     app->match_count, app->match_count == 1 ? "" : "es");
+        } else {
+            snprintf(app->cells[0].spec.subline, sizeof(app->cells[0].spec.subline),
+                     total ? "%d waiting" : "All clear", total);
+            push_cell(app, ACELL_ACTION, AACT_HOME, DS_ICON_BACK, "Home", "Return", "#89d2ff");
+        }
+        break;
+    }
     case SPIRAL_APP_NOTES: {
         app->cells[0].spec.icon = filtering ? DS_ICON_SEARCH : DS_ICON_NOTES;
         safe_copy(app->cells[0].spec.title, sizeof(app->cells[0].spec.title), filtering ? "Search" : "Notes");
@@ -1236,8 +1283,30 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
         return res;
     }
 
+    if (cell.kind == ACELL_NOTIFICATION) {
+        if (store && store->notifications) {
+            spiral_notify_activate(store->notifications, (uint32_t)cell.value);
+            build_cells(app, cfg, store);
+            if (app->selected_rank >= app->cell_count) app->selected_rank = 0;
+            res.flags |= APP_RES_NOTIFY;
+        }
+        return res;
+    }
+
     if (cell.kind == ACELL_ACTION) {
         switch (cell.value) {
+        case AACT_NOTIFY_DND:
+        case AACT_NOTIFY_CLEAR:
+            if (store && store->notifications) {
+                if (cell.value == AACT_NOTIFY_DND)
+                    store->notifications->do_not_disturb = !store->notifications->do_not_disturb;
+                else
+                    spiral_notify_clear(store->notifications);
+                build_cells(app, cfg, store);
+                if (app->selected_rank >= app->cell_count) app->selected_rank = 0;
+                res.flags |= APP_RES_NOTIFY;
+            }
+            return res;
         case AACT_HOME:
             res.flags |= APP_RES_CLOSE;
             return res;
@@ -1569,7 +1638,14 @@ struct spiral_app_result spiral_apps_secondary_rank(struct spiral_app_state *app
     if (!app || !cfg || rank < 0 || rank >= app->cell_count) return res;
     struct spiral_app_cell cell = app->cells[rank];
 
-    if (cell.kind == ACELL_NOTE && cell.value >= 0 && (size_t)cell.value < app->line_count) {
+    if (cell.kind == ACELL_NOTIFICATION) {
+        if (store && store->notifications) {
+            spiral_notify_close(store->notifications, (uint32_t)cell.value, NOTIFY_DISMISSED);
+            build_cells(app, cfg, store);
+            if (app->selected_rank >= app->cell_count) app->selected_rank = 0;
+            res.flags |= APP_RES_NOTIFY;
+        }
+    } else if (cell.kind == ACELL_NOTE && cell.value >= 0 && (size_t)cell.value < app->line_count) {
         if (remove_action) {
             remove_line(app, (size_t)cell.value, cfg->notes_path);
         } else {

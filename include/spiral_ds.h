@@ -61,7 +61,8 @@ enum spiral_ds_icon {
     DS_ICON_VOL_DOWN,
     DS_ICON_MUTE,
     DS_ICON_FILE,
-    DS_ICON_UP_DIR
+    DS_ICON_UP_DIR,
+    DS_ICON_BELL
 };
 
 /* Pure data spec for one tile inside any Spiral screen. */
@@ -120,6 +121,7 @@ static inline enum spiral_ds_icon spiral_ds_icon_for_widget(enum spiral_widget_k
     case WIDGET_WEATHER:  return DS_ICON_WEATHER;
     case WIDGET_AI:       return DS_ICON_AI;
     case WIDGET_SETTINGS: return DS_ICON_SETTINGS;
+    case WIDGET_NOTIFICATIONS: return DS_ICON_BELL;
     default:              return DS_ICON_CUSTOM;
     }
 }

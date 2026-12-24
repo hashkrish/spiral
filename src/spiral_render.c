@@ -295,3 +295,24 @@ struct wlr_buffer *spiral_render_settings(int width, int height,
     spiral_settings_build_screen(settings, cfg, &screen);
     return spiral_render_screen_buffer(width, height, cfg, &settings->layout, &screen);
 }
+
+struct wlr_buffer *spiral_render_toast(int side, const struct spiral_config *cfg,
+                                       const struct spiral_tile_spec *tile) {
+    struct spiral_mem_buffer *buf = create_mem_buffer(side, side);
+    if (!buf) return NULL;
+    cairo_surface_t *surf = surface_for(buf);
+    cairo_t *cr = cairo_create(surf);
+    /* One ordinary outer tile (rank 1) on a transparent canvas. */
+    struct spiral_layout layout = {0};
+    layout.output_w = layout.output_h = side;
+    layout.cell_count = 2;
+    layout.rects[1] = (struct spiral_rect){0, 0, side, side};
+    struct spiral_config opaque = *cfg;
+    opaque.theme.opacity = 0.98;
+    opaque.show_numbers = false;
+    spiral_ui_draw_tile(cr, &opaque, &layout, 1, tile, false, false, NULL);
+    cairo_surface_flush(surf);
+    cairo_destroy(cr);
+    cairo_surface_destroy(surf);
+    return &buf->base;
+}

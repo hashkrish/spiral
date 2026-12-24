@@ -129,6 +129,7 @@ enum spiral_widget_kind spiral_widget_kind_from_str(const char *s) {
     if (strcasecmp(s, "weather") == 0) return WIDGET_WEATHER;
     if (strcasecmp(s, "ai") == 0) return WIDGET_AI;
     if (strcasecmp(s, "settings") == 0) return WIDGET_SETTINGS;
+    if (strcasecmp(s, "notifications") == 0) return WIDGET_NOTIFICATIONS;
     return WIDGET_CUSTOM;
 }
 
@@ -146,6 +147,7 @@ const char *spiral_widget_kind_to_str(enum spiral_widget_kind kind) {
     case WIDGET_WEATHER: return "weather";
     case WIDGET_AI: return "ai";
     case WIDGET_SETTINGS: return "settings";
+    case WIDGET_NOTIFICATIONS: return "notifications";
     default: return "custom";
     }
 }
@@ -208,7 +210,8 @@ bool spiral_config_is_builtin_widget_id(const char *id) {
     if (!id || !id[0]) return false;
     static const char *const builtins[] = {
         "clock", "system", "notes", "terminal", "media", "web",
-        "network", "files", "launcher", "weather", "ai", "settings"
+        "network", "files", "launcher", "weather", "ai", "settings",
+        "notifications"
     };
     for (size_t i = 0; i < sizeof(builtins) / sizeof(builtins[0]); i++) {
         if (strcmp(id, builtins[i]) == 0) return true;
@@ -358,7 +361,7 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
                           has_exe("firefox") ? "firefox" : "xdg-open https://";
     const char *browser_id = has_exe("chromium") ? "chromium" : "firefox";
 
-    /* 12 built-in widgets */
+    /* 13 built-in widgets */
     snprintf(cmd_buf, sizeof(cmd_buf), "%s -e sh -c 'cal -3; echo; read -r _'", term);
     add_default_widget(cfg, "clock", "Clock", "CL", WIDGET_CLOCK, "#86efd0", cmd_buf, term_id);
 
@@ -394,6 +397,8 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     add_default_widget(cfg, "ai", "Spiral AI", "AI", WIDGET_AI, "#bba4ff", term, term_id);
 
     add_default_widget(cfg, "settings", "Settings", "ST", WIDGET_SETTINGS, "#94b8ff", "", "spiral-settings");
+
+    add_default_widget(cfg, "notifications", "Notifications", "NF", WIDGET_NOTIFICATIONS, "#ffd76e", "", "spiral-notifications");
 }
 
 bool spiral_config_add_custom_widget(struct spiral_config *cfg, char *out_id, size_t id_cap) {

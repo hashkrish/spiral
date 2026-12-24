@@ -23,7 +23,8 @@ enum spiral_app_kind {
     SPIRAL_APP_FILES,
     SPIRAL_APP_LAUNCHER,
     SPIRAL_APP_WEATHER,
-    SPIRAL_APP_WEB
+    SPIRAL_APP_WEB,
+    SPIRAL_APP_NOTIFICATIONS
 };
 
 enum spiral_app_result_flags {
@@ -32,7 +33,8 @@ enum spiral_app_result_flags {
     APP_RES_EXEC           = 1 << 1,
     APP_RES_CONFIG_CHANGED = 1 << 2,
     APP_RES_REFRESH_SYS    = 1 << 3,
-    APP_RES_OPEN           = 1 << 4
+    APP_RES_OPEN           = 1 << 4,
+    APP_RES_NOTIFY         = 1 << 6
 };
 
 struct spiral_app_result {
@@ -48,7 +50,8 @@ enum spiral_app_cell_kind {
     ACELL_NOTE,
     ACELL_BOOKMARK,
     ACELL_FILE,
-    ACELL_DESKTOP
+    ACELL_DESKTOP,
+    ACELL_NOTIFICATION
 };
 
 struct spiral_app_cell {
