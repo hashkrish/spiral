@@ -2,6 +2,8 @@
 
 #include <json-c/json.h>
 #include <sqlite3.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -112,8 +114,15 @@ static bool init_schema(sqlite3 *db) {
 static sqlite3 *open_db(const char *db_path) {
     if (!db_path || !db_path[0]) return NULL;
     spiral_ensure_parent_dir(db_path);
+    int fd = open(db_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    if (fd < 0) return NULL;
+    struct stat st;
+    bool private_file = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                        st.st_uid == geteuid() && fchmod(fd, 0600) == 0;
+    close(fd);
+    if (!private_file) return NULL;
     sqlite3 *db = NULL;
-    if (sqlite3_open(db_path, &db) != SQLITE_OK) {
+    if (sqlite3_open_v2(db_path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW, NULL) != SQLITE_OK) {
         if (db) sqlite3_close(db);
         return NULL;
     }

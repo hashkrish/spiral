@@ -228,6 +228,8 @@ static void test_learner_ranking_and_persistence(void) {
     assert(strstr(summary, "dismiss=2") != NULL);
 
     assert(spiral_learner_save(&l, tmp));
+    struct stat info;
+    assert(stat(tmp, &info) == 0 && (info.st_mode & 0777) == 0600);
     assert(l.pending_event_count == 0 && l.pending_search_count == 0);
 
     struct spiral_learner l2;
@@ -1029,7 +1031,34 @@ static void test_auto_add_apps(void) {
     printf("PASS: test_auto_add_apps\n");
 }
 
+static void test_security_boundaries(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    char dir[] = "/tmp/spiral-private-XXXXXX";
+    assert(mkdtemp(dir));
+    char path[128], old_tmp[128], subdir[128];
+    snprintf(path, sizeof(path), "%s/config/spiral.conf", dir);
+    snprintf(subdir, sizeof(subdir), "%s/config", dir);
+    snprintf(old_tmp, sizeof(old_tmp), "%s/config/spiral.conf.tmp", dir);
+    strcpy(cfg.llm.api_key, "test-key");
+    mode_t old = umask(0);
+    assert(spiral_config_save(&cfg, path));
+    struct stat st;
+    assert(!stat(subdir, &st) && (st.st_mode & 0777) == 0700);
+    assert(!stat(path, &st) && (st.st_mode & 0777) == 0600);
+    assert(!chmod(path, 0644));
+    assert(spiral_config_load(&cfg, path));
+    assert(!stat(path, &st) && (st.st_mode & 0777) == 0600);
+    assert(!symlink("untouched", old_tmp));
+    assert(spiral_config_save(&cfg, path));
+    umask(old);
+    assert(!lstat(old_tmp, &st) && S_ISLNK(st.st_mode));
+    assert(!unlink(old_tmp) && !unlink(path) && !rmdir(subdir) && !rmdir(dir));
+    puts("PASS: test_security_boundaries");
+}
+
 int main(void) {
+    test_security_boundaries();
     test_max_cells();
     test_layout_hit_test();
     test_centered_spiral();

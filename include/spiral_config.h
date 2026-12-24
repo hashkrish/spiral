@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
 
 #define SPIRAL_MAX_WIDGETS 32
 #define SPIRAL_STR_SMALL 64
@@ -126,6 +127,8 @@ bool spiral_config_add_auto_widget(struct spiral_config *cfg,
 bool spiral_config_remove_widget(struct spiral_config *cfg, size_t widget_idx);
 void spiral_hex_to_rgba(const char *hex, double *r, double *g, double *b, double *a);
 void spiral_expand_path(const char *path, char *out, size_t cap);
+FILE *spiral_atomic_begin(const char *path, char *tmp, size_t cap);
+bool spiral_atomic_commit(FILE *fp, const char *tmp, const char *path);
 void spiral_ensure_parent_dir(const char *file_path);
 
 #endif /* SPIRAL_CONFIG_H */

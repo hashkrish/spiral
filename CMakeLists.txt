@@ -131,7 +131,7 @@ target_link_libraries(spiral PRIVATE
 enable_testing()
 add_executable(test_spiral tests/test_spiral.c)
 target_link_libraries(test_spiral PRIVATE spiral_core)
-target_compile_options(test_spiral PRIVATE -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L)
+target_compile_options(test_spiral PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L)
 add_test(NAME spiral_unit_tests COMMAND test_spiral)
 
 install(TARGETS spiral RUNTIME DESTINATION bin)

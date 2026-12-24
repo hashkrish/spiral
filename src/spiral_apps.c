@@ -189,24 +189,13 @@ static bool load_lines(const char *path, char lines[SPIRAL_APP_MAX_LINES][SPIRAL
 
 static bool save_lines(const char *path, const char (*lines)[SPIRAL_STR_MED], size_t count) {
     if (!path || !path[0]) return false;
-    spiral_ensure_parent_dir(path);
     char tmp[SPIRAL_STR_LONG + 16];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    FILE *fp = fopen(tmp, "w");
+    FILE *fp = spiral_atomic_begin(path, tmp, sizeof(tmp));
     if (!fp) return false;
     for (size_t i = 0; i < count; i++) {
         fprintf(fp, "%s\n", lines[i]);
     }
-    int err = ferror(fp);
-    if (fclose(fp) != 0 || err) {
-        remove(tmp);
-        return false;
-    }
-    if (rename(tmp, path) != 0) {
-        remove(tmp);
-        return false;
-    }
-    return true;
+    return spiral_atomic_commit(fp, tmp, path);
 }
 
 static void read_sys_extras(struct spiral_app_state *app) {

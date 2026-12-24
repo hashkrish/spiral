@@ -1,8 +1,12 @@
+#define _GNU_SOURCE
 #include "spiral_config.h"
+#include <fcntl.h>
+#include <pwd.h>
 #include "spiral_layout.h"
 
 #include <ctype.h>
 #include <errno.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,15 +42,22 @@ static bool parse_bool(const char *s, bool fallback) {
     return fallback;
 }
 
-static void get_xdg_dir(const char *env_var, const char *fallback_suffix, char *out, size_t cap) {
-    const char *env = getenv(env_var);
-    if (env && env[0] != '\0') {
-        snprintf(out, cap, "%s/spiral", env);
-        return;
+static void xdg_path(char *out, size_t cap, const char *env_var,
+                     const char *fallback, const char *file) {
+    const char *base = getenv(env_var);
+    int n;
+    if (base && *base == '/') {
+        n = snprintf(out, cap, "%s/spiral/%s", base, file);
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || *home != '/') {
+            struct passwd *pw = getpwuid(geteuid());
+            if (!pw || !pw->pw_dir) { out[0] = '\0'; return; }
+            home = pw->pw_dir;
+        }
+        n = snprintf(out, cap, "%s/%s/spiral/%s", home, fallback, file);
     }
-    const char *home = getenv("HOME");
-    if (!home || home[0] == '\0') home = "/tmp";
-    snprintf(out, cap, "%s/%s/spiral", home, fallback_suffix);
+    if (n < 0 || (size_t)n >= cap || strpbrk(out, "\r\n")) out[0] = '\0';
 }
 
 void spiral_expand_path(const char *path, char *out, size_t cap) {
@@ -68,17 +79,39 @@ void spiral_ensure_parent_dir(const char *file_path) {
     copy_str(tmp, sizeof(tmp), file_path);
 
     char *slash = strrchr(tmp, '/');
-    if (!slash) return;
+    if (!slash || slash == tmp) return;
     *slash = '\0';
 
     for (char *p = tmp + 1; *p; p++) {
         if (*p == '/') {
             *p = '\0';
-            mkdir(tmp, 0755);
+            mkdir(tmp, 0700);
             *p = '/';
         }
     }
-    mkdir(tmp, 0755);
+    mkdir(tmp, 0700);
+}
+
+FILE *spiral_atomic_begin(const char *path, char *tmp, size_t cap) {
+    int n = snprintf(tmp, cap, "%s.tmp.XXXXXX", path);
+    if (n < 0 || (size_t)n >= cap) return NULL;
+    spiral_ensure_parent_dir(path);
+    int fd = mkostemp(tmp, O_CLOEXEC);
+    if (fd < 0) return NULL;
+    FILE *fp = fdopen(fd, "w");
+    if (!fp) {
+        close(fd);
+        unlink(tmp);
+    }
+    return fp;
+}
+
+bool spiral_atomic_commit(FILE *fp, const char *tmp, const char *path) {
+    bool ok = !ferror(fp) && fflush(fp) == 0 && fsync(fileno(fp)) == 0;
+    if (fclose(fp) != 0) ok = false;
+    if (ok && rename(tmp, path) == 0) return true;
+    unlink(tmp);
+    return false;
 }
 
 enum spiral_widget_kind spiral_widget_kind_from_str(const char *s) {
@@ -268,19 +301,12 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     copy_str(cfg->weather_location, sizeof(cfg->weather_location), "");
     copy_str(cfg->font_family, sizeof(cfg->font_family), "Adwaita Sans, Noto Sans, Sans");
 
-    char cfg_dir[SPIRAL_STR_LONG];
-    char data_dir[SPIRAL_STR_LONG];
-    char cache_dir[SPIRAL_STR_LONG];
-    get_xdg_dir("XDG_CONFIG_HOME", ".config", cfg_dir, sizeof(cfg_dir));
-    get_xdg_dir("XDG_DATA_HOME", ".local/share", data_dir, sizeof(data_dir));
-    get_xdg_dir("XDG_CACHE_HOME", ".cache", cache_dir, sizeof(cache_dir));
-
-    snprintf(cfg->config_path, sizeof(cfg->config_path), "%s/spiral.conf", cfg_dir);
-    snprintf(cfg->notes_path, sizeof(cfg->notes_path), "%s/notes.txt", cfg_dir);
-    snprintf(cfg->bookmarks_path, sizeof(cfg->bookmarks_path), "%s/bookmarks.txt", cfg_dir);
-    snprintf(cfg->state_path, sizeof(cfg->state_path), "%s/spiral.db", data_dir);
-    snprintf(cfg->events_path, sizeof(cfg->events_path), "%s/events.log", data_dir);
-    snprintf(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), "%s/weather.txt", cache_dir);
+    xdg_path(cfg->config_path, sizeof(cfg->config_path), "XDG_CONFIG_HOME", ".config", "spiral.conf");
+    xdg_path(cfg->notes_path, sizeof(cfg->notes_path), "XDG_CONFIG_HOME", ".config", "notes.txt");
+    xdg_path(cfg->bookmarks_path, sizeof(cfg->bookmarks_path), "XDG_CONFIG_HOME", ".config", "bookmarks.txt");
+    xdg_path(cfg->state_path, sizeof(cfg->state_path), "XDG_DATA_HOME", ".local/share", "spiral.db");
+    xdg_path(cfg->events_path, sizeof(cfg->events_path), "XDG_DATA_HOME", ".local/share", "events.log");
+    xdg_path(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), "XDG_CACHE_HOME", ".cache", "weather.txt");
 
     /* Hybrid local LLM defaults: tries Ollama if running, falls back silently to local ML */
     cfg->llm.provider = LLM_PROVIDER_OLLAMA;
@@ -572,6 +598,13 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
         }
     }
 
+    if (cfg->llm.api_key[0]) {
+        struct stat st;
+        if (fstat(fileno(fp), &st) == 0 && S_ISREG(st.st_mode) &&
+            st.st_uid == geteuid() && (st.st_mode & 0077) &&
+            fchmod(fileno(fp), st.st_mode & 0600) != 0)
+            fprintf(stderr, "Spiral: cannot restrict API key file permissions\n");
+    }
     fclose(fp);
     return true;
 }
@@ -581,12 +614,8 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     const char *path = (path_override && path_override[0] != '\0') ? path_override : cfg->config_path;
     if (!path || path[0] == '\0') return false;
 
-    spiral_ensure_parent_dir(path);
-
     char tmp_path[SPIRAL_STR_LONG + 16];
-    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
-
-    FILE *fp = fopen(tmp_path, "w");
+    FILE *fp = spiral_atomic_begin(path, tmp_path, sizeof(tmp_path));
     if (!fp) return false;
 
     fprintf(fp, "# Spiral configuration (managed by Spiral Settings)\n\n");
@@ -654,14 +683,5 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
         fprintf(fp, "enabled = %s\n", w->enabled ? "true" : "false");
     }
 
-    int write_err = ferror(fp);
-    if (fclose(fp) != 0 || write_err) {
-        remove(tmp_path);
-        return false;
-    }
-    if (rename(tmp_path, path) != 0) {
-        remove(tmp_path);
-        return false;
-    }
-    return true;
+    return spiral_atomic_commit(fp, tmp_path, path);
 }

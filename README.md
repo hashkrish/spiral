@@ -150,6 +150,8 @@ With `provider = ollama`, press **Shift+L** on Home to refresh priorities, or pr
 
 ## Local files
 
+Spiral creates private directories with mode 0700 and saves configuration, notes, bookmarks and the database with mode 0600. The optional API key is stored in plaintext in the configuration file. Keep copies and backups private.
+
 Spiral follows `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME`. The default paths are listed below.
 
 | Path | Contents |
