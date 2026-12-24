@@ -11,6 +11,10 @@ cell_gap = -1
 cell_shrink = 0.04
 # Show 1-9 rank keycaps on tiles (off by default)
 show_numbers = false
+# Display scale: 0 = auto from pixel density, or 0.5-3.0 (e.g. 1.25, 1.5, 2)
+scale = 0
+# Idle minutes before the screen locks (0 = never, max 240)
+lock_after_min = 10
 # Vim motions h/j/k/l, 0/^/$ and gg/G (off by default)
 vim_keys = false
 # Automatically add frequently used apps to Home spiral (with real app icons)

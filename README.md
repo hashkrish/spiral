@@ -1,6 +1,6 @@
 # Spiral
 
-Spiral is a Wayland compositor for Linux built on `wlroots-0.20`. It arranges apps and widgets in a spiral, with the highest-priority tile at the center. Spiral learns from what you use, the time of day, and system conditions. Ranking works locally without a model server.
+Spiral is a Wayland compositor for Linux built on `wlroots-0.20`. Essentials are built in, so there is no separate launcher, bar, notification daemon, wallpaper tool or screen locker to install. It arranges apps and widgets in a spiral, with the highest-priority tile at the center. Spiral learns from what you use, the time of day, and system conditions. Ranking works locally without a model server.
 
 ![Nine Home tiles spiral counterclockwise from Terminal in the center, starting with Clock on the right](docs/preview.png)
 
@@ -11,6 +11,7 @@ You'll need a C11 compiler, glibc 2.34 or newer, CMake 3.16 or newer, `pkg-confi
 - **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`
 - **Rendering** — `cairo`, `pangocairo`, `pixman-1`
 - **Data and networking** — `sqlite3`, `json-c`, `libcurl` 7.85 or newer
+- **Session** — `pam`, `libsystemd`, `xcb`, `xcb-icccm`, and Xwayland at runtime for X11 apps
 
 Optional extras include `gdk-pixbuf-2.0` at build time for image formats beyond PNG and `ffmpegthumbnailer` at runtime for video thumbnails.
 
@@ -85,12 +86,34 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Toggle Settings | `Ctrl+,`, `Alt+,`, or `Super+,` |
 | Cycle open windows | `Alt+Tab` |
 | Close the focused window | `Alt+C` or `Super+C` |
+| Lock the screen | `Super+L` or `Ctrl+Alt+L` |
+| Open notifications | `Super+N` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
 | Switch to another TTY | `Ctrl+Alt+F1`–`F12` |
 
+## Session essentials
+
+### Screen lock
+
+Press **Super+L** or **Ctrl+Alt+L**, or open **System → Lock**. Type your password and press **Enter**. In a session started from a TTY or display manager, Spiral also locks after 10 idle minutes (**Settings → General → Lock after**, 0 to disable), before the system suspends, and on `loginctl lock-session`. Video players that inhibit idling keep the screen unlocked.
+
+The password is checked by PAM in a separate process, using `/etc/pam.d/spiral` if it exists and the `login` service otherwise. Failed attempts count toward your system's lockout policy. If you can't unlock, switch to another TTY with **Ctrl+Alt+F3** and end the Spiral process. Spiral has its own lock screen and does not support external lockers such as swaylock or hyprlock.
+
+### Notifications
+
+Spiral provides `org.freedesktop.Notifications` on the session bus. New notifications pop up as a tile in the top-right corner for six seconds; critical ones stay until clicked. Click a popup to run its default action. The **Notifications** tile keeps the last 24, with search, **Quiet** (no popups except critical), and **Clear**. History is not saved across restarts. If another notification daemon already owns the name, Spiral leaves it in charge.
+
+### Displays and apps
+
+- **Scaling:** **Settings → General → Scale** is Auto or 0.5 to 3. Auto uses 1, 1.5 or 2 based on the screen's pixel density. The value applies to every monitor. X11 apps are upscaled and can look soft above 1.
+- **X11 apps:** run through Xwayland, which starts on first use.
+- **Layer-shell:** on-screen keyboards, pickers and similar surfaces work. Spiral's Home covers the `background` and `bottom` layers.
+- **Multiple monitors:** Spiral's interface and app windows use the first monitor. The lock screen covers all of them.
+- **Wallpaper:** built in, under **Settings → Theme → Wallpaper**.
+
 ## Built-in widgets
 
-Spiral includes twelve widgets and shows up to nine by default. Press **+** on Home to make room for all twelve, or use **/** to find a widget that's out of view.
+Spiral includes thirteen widgets and shows up to nine by default. Press **+** on Home to make room for more, or use **/** to find a widget that's out of view.
 
 | Widget | What you can do |
 | --- | --- |
@@ -102,6 +125,7 @@ Spiral includes twelve widgets and shows up to nine by default. Press **+** on H
 | **Clock** | Check local time and UTC, run a stopwatch, or open a calendar. |
 | **System** | Check CPU, memory, battery, disk usage, uptime, and kernel version. Launch `btop` or `top`. |
 | **Network** | Check the active interface, IPv4 address, hostname, DNS, and Bluetooth status. |
+| **Notifications** | Read, search and dismiss notifications, or silence popups. |
 | **Media** | Control playback with `playerctl` and volume with `wpctl`. |
 | **Weather** | View cached weather, edit the location, or update the weather note manually. |
 | **Settings** | Adjust layout, theme, widgets, and model settings. |
@@ -122,6 +146,8 @@ In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value
 | `[general]` | `cell_gap` | `-1` | Automatic spacing or 0–64 px. |
 | `[general]` | `cell_shrink` | `0.04` | Set how quickly tiles shrink outward, from 0 to 0.10. Use 0 for equal sizes. |
 | `[general]` | `show_numbers` | `false` | Show position labels on the first nine tiles. |
+| `[general]` | `scale` | `0` | Display scale. 0 is Auto, or 0.5–3. |
+| `[general]` | `lock_after_min` | `10` | Idle minutes before locking (0–240, 0 never). |
 | `[general]` | `vim_keys` | `false` | Enable Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`). |
 | `[theme]` | `cell_shape` | `rounded` | `rounded`, `square`, `squircle`, `circle`, `diamond`, `hexagon`, or `octagon`. |
 | `[theme]` | `wallpaper` | Unset | Image path, including paths starting with `~/`. |

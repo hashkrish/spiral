@@ -59,12 +59,16 @@ Every spiral view shares the same controls:
 
 ## 4. Architecture & Persistence
 
-- **No extra UI toolkits**: Keep Spiral on `wlroots-0.20`, `cairo`, `pangocairo`, `xkbcommon`, `json-c`, `libcurl`, and `sqlite3`. Do not introduce GTK, Qt, or external helper windows for built-in Spiral UI.
+- **No extra UI toolkits**: Keep Spiral on `wlroots-0.20`, `cairo`, `pangocairo`, `xkbcommon`, `json-c`, `libcurl`, `sqlite3`, `libpam`, `libsystemd` (sd-bus), and `xcb` for XWayland.
+- **Essentials are built in**: launcher, wallpaper, notifications, and lock screen are part of Spiral. Do not depend on external bars, launchers, daemons, or lockers. Do not introduce GTK, Qt, or external helper windows for built-in Spiral UI.
 - **Clean module split (Spiral Design System)**:
   - `include/spiral_ds.h`: pure-C design tokens (`SPIRAL_DS_*`), icon registry (`enum spiral_ds_icon`), and canonical data specs (`spiral_tile_spec`, `spiral_center_spec`, `spiral_screen_spec`). Zero Wayland/Cairo dependencies.
   - `spiral_core` (`src/spiral_layout.c`, `src/spiral_config.c`, `src/spiral_widgets.c`, `src/spiral_learner.c`, `src/spiral_db.c`, `src/spiral_llm.c`, `src/spiral_settings.c`, `src/spiral_apps.c`, `src/spiral_search.c`): pure C logic with no Wayland/Cairo dependencies, unit-tested in `tests/test_spiral.c`. Built-in apps emit `spiral_screen_spec` via `*_build_screen()`.
   - `spiral_ui` (`include/spiral_ui.h`, `src/spiral_ui.c`): reusable Cairo/Pango design system renderer implementing `spiral_ui_draw_icon()`, `spiral_ui_draw_core()`, `spiral_ui_draw_tile()`, `spiral_ui_draw_center_input()`, and `spiral_ui_render_screen()`.
   - `src/spiral_render.c`: thin compositor adapter wrapping `spiral_ui` into `wlr_buffer`s (plus live System battery/CPU/RAM overlays on the Home spiral).
+  - `src/spiral_layer.c`, `src/spiral_xwayland.c`: layer-shell arrangement and X11 windows.
+  - `src/spiral_lock.c` + `src/spiral_auth.c` (PAM helper process), `src/spiral_toast.c`, `src/spiral_bus.c` (notification service, logind). `src/spiral_notify.c` is the pure-C notification store in `spiral_core`.
+  - Scene order is fixed by tree creation; the lock tree stays topmost. Anything that grants keyboard or pointer focus must respect `server->locked` (use `spiral_restore_keyboard_focus()` / `spiral_keyboard_enter()`).
   - `src/spiral_compositor.c`: wlroots scene, input routing (shared `handle_spiral_nav_key()` across Home, Settings, and all essential apps), timers, and process spawning.
 - **Creating a new Spiral app**:
   1. Add an `enum spiral_app_kind` entry and pure-C state/actions in `spiral_apps.c` (or its own `spiral_core` module).
@@ -72,7 +76,7 @@ Every spiral view shares the same controls:
   3. Support `/` search in the center cell (hiding mismatches), opt-in Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`, gated on `cfg->vim_keys`), `Ctrl+n/p` / `Tab`, `Enter`/`Space`, and `Esc` layered back.
   4. Render strictly through `spiral_ui_render_screen()` / `spiral_render_screen_buffer()` — never duplicate tile or icon drawing code.
   5. Shell-escape dynamic arguments with `spiral_shell_quote()` and write files atomically (`.tmp` + `rename`).
-- **Included essential Spiral apps**: `Settings`, `Clock`, `System`, `Notes`, `Media`, `Network`, `Files`, `Apps`, `Weather`, and `Web` (Bookmarks). `Terminal` and custom widgets launch their configured external commands directly.
+- **Included essential Spiral apps**: `Settings`, `Clock`, `System`, `Notes`, `Media`, `Network`, `Files`, `Apps`, `Weather`, `Web` (Bookmarks), and `Notifications`. `Terminal` and custom widgets launch their configured external commands directly.
 - **Live configuration**: Changes made inside Settings apply immediately (spiral layout, `max_cells`, fixed `cell_size`, `cell_gap`, `cell_shrink`, `cell_shape`, theme colors, font family, widget visibility/definitions, and `spiral_llm_update_config()`) and save atomically via `spiral_config_save()` (write `.tmp`, check errors, `rename`).
 - **Learner consistency**: Whenever widgets are added, removed, or reconfigured, call `spiral_learner_sync_widgets()` so existing usage stats are preserved.
 - **Read-only vs removable**: Built-in widget IDs (`spiral_config_is_builtin_widget_id()`) can be disabled but not deleted; custom widgets can be added and removed.
