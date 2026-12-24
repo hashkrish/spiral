@@ -1,4 +1,5 @@
 #include "spiral_settings.h"
+#include "spiral_llm.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1427,9 +1428,24 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
     case SET_GEN_EVENTS_PATH:        safe_copy(cfg->events_path, sizeof(cfg->events_path), val); break;
     case SET_GEN_WEATHER_CACHE_PATH: safe_copy(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), val); break;
 
-    case SET_LLM_ENDPOINT:           safe_copy(cfg->llm.endpoint, sizeof(cfg->llm.endpoint), val); chg |= SETTINGS_CHG_LLM; break;
+    case SET_LLM_ENDPOINT:
+        if (*val && (strlen(val) >= sizeof(cfg->llm.endpoint) || !spiral_llm_endpoint_allowed(val))) {
+            set_status(s, "Use HTTPS or local HTTP", true);
+            return SETTINGS_CHG_NONE;
+        }
+        if (strcmp(cfg->llm.endpoint, val)) cfg->llm.api_key[0] = '\0';
+        safe_copy(cfg->llm.endpoint, sizeof(cfg->llm.endpoint), val);
+        chg |= SETTINGS_CHG_LLM;
+        break;
     case SET_LLM_MODEL:              safe_copy(cfg->llm.model, sizeof(cfg->llm.model), val); chg |= SETTINGS_CHG_LLM; break;
-    case SET_LLM_API_KEY:            safe_copy(cfg->llm.api_key, sizeof(cfg->llm.api_key), val); chg |= SETTINGS_CHG_LLM; break;
+    case SET_LLM_API_KEY:
+        if (strlen(val) >= sizeof(cfg->llm.api_key) || strpbrk(val, "\r\n")) {
+            set_status(s, "Invalid key or too long", true);
+            return SETTINGS_CHG_NONE;
+        }
+        safe_copy(cfg->llm.api_key, sizeof(cfg->llm.api_key), val);
+        chg |= SETTINGS_CHG_LLM;
+        break;
     case SET_LLM_TIMEOUT_MS: {
         char *end = NULL;
         long v = strtol(val, &end, 10);
@@ -1623,7 +1639,7 @@ void spiral_settings_build_screen(const struct spiral_settings *st,
         out->center_input.icon = (er >= 0 && er < st->cell_count)
                                  ? out->tiles[er].icon : DS_ICON_SETTINGS;
         safe_copy(out->center_input.heading, sizeof(out->center_input.heading), it->label);
-        out->center_input.text = st->edit_buf;
+        out->center_input.text = it->secret && st->edit_len ? "••••••••" : st->edit_buf;
         out->center_input.placeholder = (it->field == SET_GEN_CELL_SIZE) ? "0 = Auto" :
                                         (it->field == SET_GEN_CELL_GAP) ? "auto or 0-64" :
                                         (it->type == SETTING_COLOR) ? "#RRGGBB" : "Type value…";

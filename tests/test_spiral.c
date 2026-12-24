@@ -1,6 +1,7 @@
 #include "spiral_apps.h"
 #include "spiral_config.h"
 #include "spiral_layout.h"
+#include "spiral_llm.h"
 #include "spiral_learner.h"
 #include "spiral_search.h"
 #include "spiral_settings.h"
@@ -223,8 +224,8 @@ static void test_learner_ranking_and_persistence(void) {
     spiral_learner_format_summary(&l, &cfg, summary, sizeof(summary));
     assert(strstr(summary, "transitions:") != NULL);
     assert(strstr(summary, "terminal -> notes") != NULL);
-    assert(strstr(summary, "active_app=foot") != NULL);
-    assert(strstr(summary, "recent_searches:") != NULL);
+    assert(strstr(summary, "active_app=") == NULL);
+    assert(strstr(summary, "recent_searches:") == NULL);
     assert(strstr(summary, "dismiss=2") != NULL);
 
     assert(spiral_learner_save(&l, tmp));
@@ -612,6 +613,11 @@ static void test_settings_search_and_editing(void) {
     char masked[64];
     spiral_settings_format_value(&st.items[idx], &cfg, true, masked, sizeof(masked));
     assert(strstr(masked, "sk-123456") == NULL);
+    spiral_settings_begin_edit(&st, &cfg, idx);
+    struct spiral_screen_spec screen;
+    spiral_settings_build_screen(&st, &cfg, &screen);
+    assert(screen.has_center_input && !strstr(screen.center_input.text, cfg.llm.api_key));
+    spiral_settings_cancel_edit(&st);
 
     /* Learner sync preserves stats across custom widget add/remove */
     struct spiral_learner l;
@@ -1034,6 +1040,32 @@ static void test_auto_add_apps(void) {
 static void test_security_boundaries(void) {
     struct spiral_config cfg;
     spiral_config_init_defaults(&cfg);
+    assert(cfg.llm.provider == LLM_PROVIDER_NONE && cfg.llm.sync_interval_sec == 0);
+    assert(spiral_llm_endpoint_allowed(cfg.llm.endpoint));
+    assert(spiral_llm_endpoint_allowed("http://[::1]:1234/api"));
+    assert(spiral_llm_endpoint_allowed("http://localhost:8080"));
+    assert(spiral_llm_endpoint_allowed("https://example.org/api"));
+    assert(!spiral_llm_endpoint_allowed("http://example.org"));
+    assert(!spiral_llm_endpoint_allowed("http://localhost.example.org"));
+    assert(!spiral_llm_endpoint_allowed("http://127.0.0.1@example.org"));
+    assert(!spiral_llm_endpoint_allowed("file:///tmp/model"));
+    assert(!spiral_llm_endpoint_allowed("ftp://localhost"));
+    assert(!spiral_llm_endpoint_allowed(""));
+
+    struct spiral_learner learner;
+    spiral_learner_init(&learner, &cfg);
+    spiral_learner_record_focus(&learner, 0, "private-app", "private-title", 1);
+    spiral_learner_record_search_select(&learner, "private-query", "note",
+                                        "private-note", "private-note", -1, 2);
+    spiral_learner_apply_prompt(&learner, &cfg, "private-prompt", 3);
+    char buf[2048];
+    spiral_learner_format_summary(&learner, &cfg, buf, sizeof(buf));
+    assert(!strstr(buf, "private-"));
+    struct spiral_widget_store widgets = {.sys = {.net_up = true, .net_name = "private-net",
+        .net_ip = "private-ip", .media_title = "private-media", .weather_summary = "private-weather"}};
+    spiral_widgets_format_context(&widgets, buf, sizeof(buf));
+    assert(!strstr(buf, "private-"));
+
     char dir[] = "/tmp/spiral-private-XXXXXX";
     assert(mkdtemp(dir));
     char path[128], old_tmp[128], subdir[128];

@@ -5,6 +5,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <stdint.h>
+#include <math.h>
+
+/* Use libcurl's own parser and pass that same parsed URL to the transfer. */
+static CURLU *checked_url(const char *endpoint, bool *local) {
+    if (!endpoint || !*endpoint) return NULL;
+    CURLU *url = curl_url();
+    char *scheme = NULL, *host = NULL;
+    bool ok = url && curl_url_set(url, CURLUPART_URL, endpoint, CURLU_DISALLOW_USER) == CURLUE_OK &&
+              curl_url_get(url, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
+              curl_url_get(url, CURLUPART_HOST, &host, 0) == CURLUE_OK;
+    *local = ok && (!strcmp(host, "127.0.0.1") || !strcmp(host, "[::1]") ||
+                    !strcasecmp(host, "localhost"));
+    ok = ok && (!strcasecmp(scheme, "https") || (*local && !strcasecmp(scheme, "http")));
+    curl_free(host);
+    curl_free(scheme);
+    if (!ok) {
+        curl_url_cleanup(url);
+        return NULL;
+    }
+    return url;
+}
+
+bool spiral_llm_endpoint_allowed(const char *endpoint) {
+    bool local;
+    CURLU *url = checked_url(endpoint, &local);
+    if (!url) return false;
+    curl_url_cleanup(url);
+    return true;
+}
 
 struct mem_buf {
     char *data;
@@ -17,8 +48,10 @@ static void safe_copy(char *dst, size_t cap, const char *src) {
 }
 
 static size_t write_cb(void *contents, size_t size, size_t nmemb, void *userp) {
+    if (size && nmemb > SIZE_MAX / size) return 0;
     size_t realsize = size * nmemb;
     struct mem_buf *mem = (struct mem_buf *)userp;
+    if (realsize > SPIRAL_LLM_RESPONSE_LIMIT - mem->size) return 0;
     char *ptr = realloc(mem->data, mem->size + realsize + 1);
     if (!ptr) return 0;
     mem->data = ptr;
@@ -71,7 +104,7 @@ static void parse_llm_json_payload(const char *content, struct spiral_llm_respon
             if (json_object_object_get_ex(it, "score", &jscore)) {
                 sc = json_object_get_double(jscore);
             }
-            if (sc < 0.0) sc = 0.0;
+            if (!isfinite(sc) || sc < 0.0) sc = 0.0;
             if (sc > 1.0) sc = 1.0;
             res->scores[res->count] = sc;
             if (json_object_object_get_ex(it, "hint", &jhint) &&
@@ -97,8 +130,16 @@ static void execute_llm_request(const struct spiral_llm_config *cfg,
         return;
     }
 
+    bool local = false;
+    CURLU *url = checked_url(cfg->endpoint, &local);
+    if (!url || strpbrk(cfg->api_key, "\r\n")) {
+        curl_url_cleanup(url);
+        safe_copy(res->status, sizeof(res->status), "Local ML (unsafe endpoint or key)");
+        return;
+    }
     CURL *curl = curl_easy_init();
     if (!curl) {
+        curl_url_cleanup(url);
         safe_copy(res->error, sizeof(res->error), "curl init failed");
         safe_copy(res->status, sizeof(res->status), "Local ML fallback");
         return;
@@ -134,7 +175,10 @@ static void execute_llm_request(const struct spiral_llm_config *cfg,
     }
 
     struct mem_buf mem = {0};
-    curl_easy_setopt(curl, CURLOPT_URL, cfg->endpoint);
+    curl_easy_setopt(curl, CURLOPT_CURLU, url);
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, local ? "http,https" : "https");
+    if (local) curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+    curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE, (curl_off_t)SPIRAL_LLM_RESPONSE_LIMIT);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_cb);
@@ -149,6 +193,7 @@ static void execute_llm_request(const struct spiral_llm_config *cfg,
 
     curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
+    curl_url_cleanup(url);
     json_object_put(payload);
 
     if (rc != CURLE_OK || http_code < 200 || http_code >= 300 || !mem.data) {
@@ -275,6 +320,7 @@ void spiral_llm_update_config(struct spiral_llm_client *client, const struct spi
     } else {
         pthread_mutex_lock(&client->mu);
         client->cfg = *cfg;
+        client->has_pending = false; /* Never forward queued prompts to a new endpoint. */
         pthread_mutex_unlock(&client->mu);
     }
 }

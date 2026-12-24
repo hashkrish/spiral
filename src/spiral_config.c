@@ -308,13 +308,13 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     xdg_path(cfg->events_path, sizeof(cfg->events_path), "XDG_DATA_HOME", ".local/share", "events.log");
     xdg_path(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), "XDG_CACHE_HOME", ".cache", "weather.txt");
 
-    /* Hybrid local LLM defaults: tries Ollama if running, falls back silently to local ML */
-    cfg->llm.provider = LLM_PROVIDER_OLLAMA;
+    /* Network ranking requires an explicit provider. */
+    cfg->llm.provider = LLM_PROVIDER_NONE;
     copy_str(cfg->llm.endpoint, sizeof(cfg->llm.endpoint), "http://127.0.0.1:11434/api/chat");
     copy_str(cfg->llm.model, sizeof(cfg->llm.model), "qwen2.5:0.5b");
     copy_str(cfg->llm.api_key, sizeof(cfg->llm.api_key), "");
     cfg->llm.timeout_ms = 2500;
-    cfg->llm.sync_interval_sec = 90;
+    cfg->llm.sync_interval_sec = 0;
     cfg->llm.blend_weight = 0.45;
 
     /* Refined dark graphite + teal/amber spiral theme */

@@ -40,6 +40,8 @@ struct spiral_llm_client {
     struct spiral_llm_response result;
 };
 
+#define SPIRAL_LLM_RESPONSE_LIMIT (1024u * 1024u)
+bool spiral_llm_endpoint_allowed(const char *endpoint);
 void spiral_llm_init(struct spiral_llm_client *client, const struct spiral_llm_config *cfg);
 void spiral_llm_update_config(struct spiral_llm_client *client, const struct spiral_llm_config *cfg);
 void spiral_llm_destroy(struct spiral_llm_client *client);

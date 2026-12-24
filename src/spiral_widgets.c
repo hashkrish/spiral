@@ -465,16 +465,6 @@ void spiral_widgets_format_context(const struct spiral_widget_store *store,
     char tbuf[64];
     strftime(tbuf, sizeof(tbuf), "%Y-%m-%d %H:%M (%A)", &tm_now);
 
-    snprintf(buf, cap,
-             "time=%s cpu=%.0f%% mem=%.0f%% bat=%d%%(%s) net=%s(%s) notes=%d media=%s weather=%s",
-             tbuf,
-             store->sys.cpu_pct,
-             store->sys.mem_pct,
-             store->sys.battery_pct,
-             store->sys.battery_charging ? "charging" : "discharging",
-             store->sys.net_up ? store->sys.net_name : "offline",
-             store->sys.net_ip,
-             store->sys.note_count,
-             store->sys.media_title[0] ? store->sys.media_title : "idle",
-             store->sys.weather_summary[0] ? store->sys.weather_summary : "unknown");
+    snprintf(buf, cap, "time=%s cpu=%.0f%% mem=%.0f%% bat=%d%%",
+             tbuf, store->sys.cpu_pct, store->sys.mem_pct, store->sys.battery_pct);
 }

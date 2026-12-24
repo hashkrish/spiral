@@ -21,13 +21,16 @@ weather_location = Local
 
 [llm]
 # provider: ollama | openai | none
-# Spiral works immediately with built-in local ML when no LLM server is running.
-provider = ollama
+# Local ranking only by default. Enable a provider to send ranking requests.
+# Use HTTPS except for localhost, 127.0.0.1 or [::1].
+provider = none
 endpoint = http://127.0.0.1:11434/api/chat
 model = qwen2.5:0.5b
+# Keep this file private (0600) if storing a bearer token.
 # api_key =
 timeout_ms = 2500
-sync_interval_sec = 90
+# 0 means manual only. Positive values enable startup and recurring requests.
+sync_interval_sec = 0
 # 0.0 = pure local learner, 1.0 = pure LLM rank
 blend_weight = 0.45
 

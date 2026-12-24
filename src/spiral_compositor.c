@@ -2052,7 +2052,7 @@ int spiral_server_run(struct spiral_server *server) {
     wlr_log(WLR_INFO, "Spiral (%d max cells) compositor running on WAYLAND_DISPLAY=%s",
             server->cfg.max_cells, server->socket_name);
 
-    if (server->cfg.llm.provider != LLM_PROVIDER_NONE) {
+    if (server->cfg.llm.provider != LLM_PROVIDER_NONE && server->cfg.llm.sync_interval_sec > 0) {
         spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner, &server->widgets, NULL);
         server->last_llm_sync = time(NULL);
     }

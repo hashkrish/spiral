@@ -10,7 +10,7 @@ You'll need a C11 compiler, CMake 3.16 or newer, `pkg-config`, POSIX threads, `w
 
 - **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`
 - **Rendering** — `cairo`, `pangocairo`, `pixman-1`
-- **Data and networking** — `sqlite3`, `json-c`, `libcurl`
+- **Data and networking** — `sqlite3`, `json-c`, `libcurl` 7.85 or newer
 
 Optional extras include `gdk-pixbuf-2.0` at build time for image formats beyond PNG and `ffmpegthumbnailer` at runtime for video thumbnails.
 
@@ -131,14 +131,20 @@ Spiral adds frequently used apps to Home by default. Under `[general]`, set `aut
 
 ## Optional model ranking
 
-Spiral tries Ollama at `http://127.0.0.1:11434/api/chat` by default and falls back to local ranking if the server is unavailable. To disable model requests entirely, set the provider in `spiral.conf`.
+Spiral uses local ranking by default. To enable manual requests to Ollama, set the following in `spiral.conf`.
 
 ```ini
 [llm]
-provider = none
+provider = ollama
+endpoint = http://127.0.0.1:11434/api/chat
+sync_interval_sec = 0
 ```
 
-Automatic refreshes and manual requests send a widget usage summary and system context, including the network interface and IP address, note count, media title, and weather summary, to the configured endpoint. A request triggered by **?** also includes your prompt.
+Set `provider = none` to disable model requests. A positive sync interval enables a request at startup and recurring requests at that interval in seconds. **Existing configurations keep their provider and interval.** Check both when upgrading.
+
+Requests include the model, local time, CPU, memory and battery levels, widget IDs, usage statistics and transition counts. Widget IDs can identify apps. Pressing **?** and submitting a prompt also sends that prompt. Window titles, search history, note text, previous prompts, IP addresses, media titles and weather text stay local.
+
+Remote endpoints require HTTPS. HTTP is allowed for `localhost`, `127.0.0.1` and `[::1]`. Changing the endpoint in Settings clears the saved bearer token. Responses over 1 MiB are rejected.
 
 To use the default model, start Ollama with `ollama serve` if it isn't already running. In another terminal, download the model.
 

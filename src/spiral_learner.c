@@ -597,24 +597,15 @@ void spiral_learner_format_summary(const struct spiral_learner *l,
                                    const struct spiral_config *cfg,
                                    char *buf, size_t cap) {
     size_t pos = 0;
-    if (l->active_app_id[0] || l->is_idle) {
-        pos += (size_t)snprintf(buf + pos, pos < cap ? cap - pos : 0,
-                                "active_app=%s title=\"%.48s\" idle=%s(%ds)\n",
-                                l->active_app_id[0] ? l->active_app_id : "none",
-                                l->active_win_title,
-                                l->is_idle ? "yes" : "no",
-                                l->last_idle_sec);
-    }
-
+    /* Only aggregate activity keyed by widget ID leaves the local learner. */
     if (pos < cap) {
         pos += (size_t)snprintf(buf + pos, cap - pos, "widgets:\n");
     }
     for (size_t i = 0; i < l->count && i < cfg->widget_count && pos < cap; i++) {
         const struct spiral_widget_stats *st = &l->stats[i];
         pos += (size_t)snprintf(buf + pos, cap - pos,
-                                "- %s (%s): clicks=%d dwell=%.0fs dismiss=%d pin=%d local=%.2f\n",
-                                st->id, cfg->widgets[i].title,
-                                st->clicks, st->total_dwell_sec, st->dismisses,
+                                "- %s: clicks=%d dwell=%.0fs dismiss=%d pin=%d local=%.2f\n",
+                                st->id, st->clicks, st->total_dwell_sec, st->dismisses,
                                 st->pinned, st->local_score);
     }
 
@@ -625,27 +616,6 @@ void spiral_learner_format_summary(const struct spiral_learner *l,
             const struct spiral_transition *tr = &l->transitions[i];
             pos += (size_t)snprintf(buf + pos, cap - pos,
                                     "- %s -> %s (%d)\n", tr->from_id, tr->to_id, tr->count);
-        }
-    }
-
-    if (l->search_choice_count > 0 && pos < cap) {
-        pos += (size_t)snprintf(buf + pos, cap - pos, "recent_searches:\n");
-        size_t show = l->search_choice_count < 5 ? l->search_choice_count : 5;
-        for (size_t i = 0; i < show && pos < cap; i++) {
-            const struct spiral_search_choice *sc = &l->search_choices[i];
-            pos += (size_t)snprintf(buf + pos, cap - pos,
-                                    "- \"%s\" -> %s:%s\n", sc->query, sc->kind, sc->title);
-        }
-    }
-
-    if (l->event_count > 0 && pos < cap) {
-        pos += (size_t)snprintf(buf + pos, cap - pos, "recent_events:\n");
-        size_t show = l->event_count < 8 ? l->event_count : 8;
-        size_t start = (l->event_head + SPIRAL_MAX_EVENTS - show) % SPIRAL_MAX_EVENTS;
-        for (size_t i = 0; i < show && pos < cap; i++) {
-            const struct spiral_event *ev = &l->events[(start + i) % SPIRAL_MAX_EVENTS];
-            pos += (size_t)snprintf(buf + pos, cap - pos,
-                                    "- %s %s (%s)\n", ev->kind, ev->widget_id, ev->note);
         }
     }
 }
