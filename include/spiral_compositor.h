@@ -198,6 +198,7 @@ struct spiral_server {
     bool active_is_keyboard;
     bool pending_g;
     int last_launched_widget;
+    int max_cells_override; /* --max-cells, kept across config reloads */
     struct wlr_xdg_activation_v1 *activation;
     struct wl_listener request_activate;
     char launch_token[128];
@@ -244,6 +245,10 @@ void spiral_popup_setup(struct wlr_xdg_popup *popup, struct wlr_scene_tree *pare
 void spiral_set_scene_buffer(struct spiral_server *server, struct wlr_scene_buffer **node,
                              struct wlr_scene_tree *tree, struct wlr_buffer *buf,
                              int x, int y, int w, int h);
+
+/* spiral_toast.c: a popup from Spiral itself, not stored in the inbox. */
+void spiral_toast_message(struct spiral_server *server, const char *title,
+                          const char *body, bool alert);
 
 /* spiral_layer.c */
 void spiral_layer_init(struct spiral_server *server);

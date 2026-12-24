@@ -38,6 +38,7 @@ static void print_usage(const char *prog) {
            "  Super+L / Ctrl+Alt+L   Lock the screen\n"
            "  Super+N                Open notifications\n"
            "  Alt+C / Super+C        Close active application\n"
+           "  Super+Shift+R          Reload the config file\n"
            "  Alt+Shift+Q            Quit Spiral\n"
            "  Ctrl+Alt+F1..F12       Switch to another TTY\n",
            prog);

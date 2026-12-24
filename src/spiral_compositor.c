@@ -425,6 +425,65 @@ static void apply_app_result(struct spiral_server *server, struct spiral_app_res
 
 static void apply_output_scales(struct spiral_server *server);
 
+/* Widget indices shift when the file adds, removes or reorders widgets. */
+static int remap_widget(const struct spiral_config *from, const struct spiral_config *to, int idx) {
+    if (idx < 0 || (size_t)idx >= from->widget_count) return -1;
+    for (size_t i = 0; i < to->widget_count; i++) {
+        if (!strcmp(from->widgets[idx].id, to->widgets[i].id)) return (int)i;
+    }
+    return -1;
+}
+
+/* Re-read the config file and apply it to the running session. */
+static void reload_config(struct spiral_server *server) {
+    struct spiral_config *next = calloc(1, sizeof(*next));
+    if (!next) return;
+    spiral_config_init_defaults(next);
+    if (!spiral_config_load(next, server->cfg.config_path)) {
+        wlr_log(WLR_ERROR, "Could not read %s; config unchanged", server->cfg.config_path);
+        spiral_toast_message(server, "Reload failed", "Could not read the config file.", true);
+        free(next);
+        return;
+    }
+    if (server->max_cells_override > 0) {
+        next->max_cells = spiral_normalize_max_cells(server->max_cells_override);
+    }
+
+    struct spiral_toplevel *tl;
+    wl_list_for_each(tl, &server->toplevels, link) {
+        tl->widget_idx = remap_widget(&server->cfg, next, tl->widget_idx);
+    }
+    server->last_launched_widget = remap_widget(&server->cfg, next, server->last_launched_widget);
+    server->cfg = *next;
+    free(next);
+
+    /* Edits, searches and selections may point at things that are gone. */
+    server->prompt_active = false;
+    server->pending_g = false;
+    server->pointer_on_cell = false;
+    server->selected_rank = 0;
+    spiral_search_close(&server->search);
+    bool auto_save = server->settings.auto_save;
+    spiral_settings_init(&server->settings, &server->cfg);
+    server->settings.auto_save = auto_save;
+
+    spiral_llm_update_config(&server->llm, &server->cfg.llm);
+    spiral_learner_sync_widgets(&server->learner, &server->cfg);
+    apply_output_scales(server);
+    server->auto_add_dirty = true;
+    refresh_and_rank(server);
+    if (server->app_visible) {
+        spiral_apps_refresh(&server->app, &server->cfg, &server->widgets);
+        server->app.selected_rank = 0;
+    }
+    server->home_dirty = true;
+    server->settings_dirty = server->settings_visible;
+    server->app_dirty = server->app_visible;
+    redraw(server);
+    wlr_log(WLR_INFO, "Reloaded %s", server->cfg.config_path);
+    spiral_toast_message(server, "Config reloaded", "", false);
+}
+
 static void apply_settings_changes(struct spiral_server *server, unsigned chg) {
     if (chg & SETTINGS_CHG_LLM) {
         spiral_llm_update_config(&server->llm, &server->cfg.llm);
@@ -1568,7 +1627,13 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         return true;
     }
 
-    /* A focused layer surface takes the keyboard; only Quit stays ours. */
+    /* Reload the config file (Super+Shift+R or Alt+Shift+R) */
+    if ((super || alt) && !ctrl && shift && (sym == XKB_KEY_R || sym == XKB_KEY_r)) {
+        reload_config(server);
+        return true;
+    }
+
+    /* A focused layer surface takes the keyboard; only Quit and Reload stay ours. */
     if (server->layer_focus &&
         !((super || alt) && shift && (sym == XKB_KEY_Q || sym == XKB_KEY_q))) {
         return false;
@@ -2260,6 +2325,7 @@ int spiral_server_init(struct spiral_server *server,
     server->last_launched_widget = -1;
     server->last_input_ts = time(NULL);
     server->startup_cmd = startup_cmd;
+    server->max_cells_override = max_cells_override;
 
     spiral_config_init_defaults(&server->cfg);
     spiral_config_load(&server->cfg, config_path);

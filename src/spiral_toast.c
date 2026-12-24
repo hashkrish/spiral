@@ -46,6 +46,17 @@ static void show(struct spiral_server *server, const struct spiral_notification 
         wl_event_source_timer_update(server->toast_timer, n->critical ? 0 : TOAST_MS);
 }
 
+void spiral_toast_message(struct spiral_server *server, const char *title,
+                          const char *body, bool alert) {
+    /* The id matches nothing in the store, so clicking only dismisses it. */
+    struct spiral_notification n = {.id = UINT32_MAX, .app = "Spiral", .critical = alert};
+    spiral_notify_copy(n.summary, sizeof(n.summary), title);
+    spiral_notify_copy(n.body, sizeof(n.body), body);
+    show(server, &n);
+    if (alert && server->toast_timer) wl_event_source_timer_update(server->toast_timer, TOAST_MS);
+    spiral_redraw(server);
+}
+
 /* Call after any change to the store; new_id is the notification just posted. */
 void spiral_notifications_changed(struct spiral_server *server, uint32_t new_id) {
     struct spiral_notification *n = new_id ? spiral_notify_find(&server->notify, new_id) : NULL;

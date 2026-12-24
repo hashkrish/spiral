@@ -87,6 +87,7 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Cycle open windows | `Alt+Tab` |
 | Close the focused window | `Alt+C` or `Super+C` |
 | Lock the screen | `Super+L` or `Ctrl+Alt+L` |
+| Reload the config file | `Super+Shift+R` or `Alt+Shift+R` |
 | Open notifications | `Super+N` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
 | Switch to another TTY | `Ctrl+Alt+F1`–`F12` |
@@ -133,7 +134,7 @@ Spiral includes thirteen widgets and shows up to nine by default. Press **+** on
 
 ## Configuration
 
-Press **,** on Home to open Settings. Changes apply immediately and save automatically to `~/.config/spiral/spiral.conf` by default. For manual edits, see the [annotated configuration example](config/spiral.conf.example), including custom widget definitions.
+Press **,** on Home to open Settings. Changes apply immediately and save automatically to `~/.config/spiral/spiral.conf` by default. After editing the file by hand, press **Super+Shift+R** to reload it; do this before changing anything in Settings or pinning a tile, which would save over your edit. For manual edits, see the [annotated configuration example](config/spiral.conf.example), including custom widget definitions.
 
 In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value. Use **+** / **-**, **]** / **[**, or right-click / middle-click to step through values. In the center editor, **Enter** applies a change and **Esc** cancels it. Press **Ctrl+S** to save manually.
 
