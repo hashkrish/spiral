@@ -63,6 +63,7 @@ target_compile_options(spiral_core PRIVATE
 
 add_library(spiral_ui STATIC
     src/spiral_ui.c
+    src/spiral_media.c
 )
 
 target_include_directories(spiral_ui PUBLIC
@@ -133,5 +134,11 @@ add_executable(test_spiral tests/test_spiral.c)
 target_link_libraries(test_spiral PRIVATE spiral_core)
 target_compile_options(test_spiral PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L)
 add_test(NAME spiral_unit_tests COMMAND test_spiral)
+
+add_executable(test_media tests/test_media.c)
+target_link_libraries(test_media PRIVATE spiral_ui)
+target_compile_options(test_media PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME spiral_media_tests COMMAND test_media "${CMAKE_CURRENT_SOURCE_DIR}/docs/preview.png")
+set_tests_properties(spiral_media_tests PROPERTIES TIMEOUT 10)
 
 install(TARGETS spiral RUNTIME DESTINATION bin)

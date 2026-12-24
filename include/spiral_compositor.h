@@ -111,6 +111,7 @@ struct spiral_server {
 
     struct wl_event_source *refresh_timer;
     struct wl_event_source *save_timer;
+    struct wl_event_source *child_timer;
 
     /* Spiral state */
     struct spiral_config cfg;

@@ -6,7 +6,7 @@ Spiral is a Wayland compositor for Linux built on `wlroots-0.20`. It arranges ap
 
 ## Build and run
 
-You'll need a C11 compiler, CMake 3.16 or newer, `pkg-config`, POSIX threads, `wayland-scanner`, and `wayland-protocols`. Install the development files for these libraries, listed by their `pkg-config` names.
+You'll need a C11 compiler, glibc 2.34 or newer, CMake 3.16 or newer, `pkg-config`, POSIX threads, `wayland-scanner`, and `wayland-protocols`. Install the development files for these libraries, listed by their `pkg-config` names.
 
 - **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`
 - **Rendering** — `cairo`, `pangocairo`, `pixman-1`
@@ -159,6 +159,8 @@ With `provider = ollama`, press **Shift+L** on Home to refresh priorities, or pr
 Spiral gives each launch a single focus request that expires after ten seconds or another key or button press. A window must belong to the launched session or present the launch token. Settings and active editors keep focus. Use **Alt+Tab** to switch to a background window.
 
 Installed apps and automatically added widgets launch with separate arguments. Files and bookmarks go to `xdg-open` as one argument. Only use trusted commands for `--startup` and manually created custom widgets, which run through the shell.
+
+Images and video thumbnails load asynchronously in up to two resource-limited processes. A stalled preview times out after five seconds. The decoded pixels are cached in memory.
 
 ## Local files
 

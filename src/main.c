@@ -1,6 +1,8 @@
 #include "spiral_compositor.h"
 
 #include <getopt.h>
+#include <string.h>
+#include "spiral_media.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -36,6 +38,9 @@ static void print_usage(const char *prog) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 6 && !strcmp(argv[1], "--media-worker"))
+        return spiral_media_worker(argv[2], atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
+
     const char *config_path = NULL;
     const char *startup_cmd = NULL;
     const char *initial_app = NULL;

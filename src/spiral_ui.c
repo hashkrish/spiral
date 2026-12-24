@@ -1,20 +1,13 @@
 #include "spiral_ui.h"
 #include "spiral_apps.h"
 
-#include <fcntl.h>
+#include "spiral_media.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-#ifdef SPIRAL_HAVE_GDK_PIXBUF
-#include <gdk-pixbuf/gdk-pixbuf.h>
-#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -631,139 +624,6 @@ void spiral_ui_blur_argb32(unsigned char *data, int width, int height, int strid
     free(buf_b);
 }
 
-struct spiral_wp_cache {
-    char path[SPIRAL_STR_LONG];
-    time_t mtime;
-    int width;
-    int height;
-    int blur;
-    cairo_surface_t *wallpaper;
-    cairo_surface_t *blurred;
-};
-
-static struct spiral_wp_cache g_wp_cache;
-
-#define THUMB_CACHE_MAX 32
-#define ICON_CACHE_MAX  128
-
-struct spiral_thumb_entry {
-    char path[SPIRAL_STR_LONG];
-    time_t mtime;
-    off_t file_size;
-    int target_px;
-    uint64_t stamp;
-    bool failed;
-    cairo_surface_t *surf;
-};
-
-static struct spiral_thumb_entry g_thumb_cache[THUMB_CACHE_MAX];
-static struct spiral_thumb_entry g_icon_cache[ICON_CACHE_MAX];
-static uint64_t g_thumb_clock = 0;
-
-static void clear_surface_cache(struct spiral_thumb_entry *cache, int count) {
-    for (int i = 0; i < count; i++) {
-        if (cache[i].surf) {
-            cairo_surface_destroy(cache[i].surf);
-            cache[i].surf = NULL;
-        }
-        cache[i].path[0] = '\0';
-        cache[i].failed = false;
-        cache[i].stamp = 0;
-    }
-}
-
-static void clear_thumb_cache(void) {
-    clear_surface_cache(g_thumb_cache, THUMB_CACHE_MAX);
-    clear_surface_cache(g_icon_cache, ICON_CACHE_MAX);
-}
-
-void spiral_ui_clear_wallpaper_cache(void) {
-    if (g_wp_cache.wallpaper) {
-        cairo_surface_destroy(g_wp_cache.wallpaper);
-        g_wp_cache.wallpaper = NULL;
-    }
-    if (g_wp_cache.blurred) {
-        cairo_surface_destroy(g_wp_cache.blurred);
-        g_wp_cache.blurred = NULL;
-    }
-    g_wp_cache.path[0] = '\0';
-    g_wp_cache.width = 0;
-    g_wp_cache.height = 0;
-    g_wp_cache.blur = -1;
-    g_wp_cache.mtime = 0;
-    clear_thumb_cache();
-}
-
-static cairo_surface_t *load_raw_image_surface(const char *path) {
-#ifdef SPIRAL_HAVE_GDK_PIXBUF
-    GError *err = NULL;
-    GdkPixbuf *pix = gdk_pixbuf_new_from_file(path, &err);
-    if (!pix) {
-        if (err) g_error_free(err);
-        return NULL;
-    }
-    int iw = gdk_pixbuf_get_width(pix);
-    int ih = gdk_pixbuf_get_height(pix);
-    int n_ch = gdk_pixbuf_get_n_channels(pix);
-    int rowstride = gdk_pixbuf_get_rowstride(pix);
-    const guchar *pixels = gdk_pixbuf_read_pixels(pix);
-    if (iw <= 0 || ih <= 0 || !pixels || (n_ch != 3 && n_ch != 4)) {
-        g_object_unref(pix);
-        return NULL;
-    }
-    cairo_surface_t *surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, iw, ih);
-    unsigned char *dst = cairo_image_surface_get_data(surf);
-    int dst_stride = cairo_image_surface_get_stride(surf);
-    for (int y = 0; y < ih; y++) {
-        const guchar *sr = pixels + (size_t)y * (size_t)rowstride;
-        uint32_t *dr = (uint32_t *)(dst + (size_t)y * (size_t)dst_stride);
-        for (int x = 0; x < iw; x++) {
-            uint32_t r = sr[x * n_ch + 0];
-            uint32_t g = sr[x * n_ch + 1];
-            uint32_t b = sr[x * n_ch + 2];
-            uint32_t a = (n_ch == 4) ? sr[x * n_ch + 3] : 255u;
-            if (a < 255u) {
-                r = (r * a) / 255u;
-                g = (g * a) / 255u;
-                b = (b * a) / 255u;
-            }
-            dr[x] = (a << 24) | (r << 16) | (g << 8) | b;
-        }
-    }
-    cairo_surface_mark_dirty(surf);
-    g_object_unref(pix);
-    return surf;
-#else
-    cairo_surface_t *surf = cairo_image_surface_create_from_png(path);
-    if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-        if (surf) cairo_surface_destroy(surf);
-        return NULL;
-    }
-    return surf;
-#endif
-}
-
-static cairo_surface_t *scale_cover_surface(cairo_surface_t *src, int dst_w, int dst_h) {
-    int iw = cairo_image_surface_get_width(src);
-    int ih = cairo_image_surface_get_height(src);
-    if (iw <= 0 || ih <= 0 || dst_w <= 0 || dst_h <= 0) return NULL;
-    cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dst_w, dst_h);
-    cairo_t *cr = cairo_create(out);
-    double sx = (double)dst_w / (double)iw;
-    double sy = (double)dst_h / (double)ih;
-    double scale = sx > sy ? sx : sy;
-    double ox = ((double)dst_w - (double)iw * scale) * 0.5;
-    double oy = ((double)dst_h - (double)ih * scale) * 0.5;
-    cairo_translate(cr, ox, oy);
-    cairo_scale(cr, scale, scale);
-    cairo_set_source_surface(cr, src, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
-    cairo_paint(cr);
-    cairo_destroy(cr);
-    cairo_surface_flush(out);
-    return out;
-}
-
 static cairo_surface_t *make_blurred_surface(cairo_surface_t *src, int dst_w, int dst_h, int blur) {
     if (!src || blur <= 0 || dst_w <= 0 || dst_h <= 0) return NULL;
     int ds = (blur >= 16) ? 4 : (blur >= 6 ? 2 : 1);
@@ -801,235 +661,39 @@ static cairo_surface_t *make_blurred_surface(cairo_surface_t *src, int dst_w, in
     return out;
 }
 
-static bool ensure_wallpaper_cache(const struct spiral_config *cfg, int W, int H) {
-    if (!cfg || !cfg->theme.wallpaper_path[0] || W <= 0 || H <= 0) {
-        if (g_wp_cache.wallpaper) spiral_ui_clear_wallpaper_cache();
-        return false;
-    }
-    char expanded[SPIRAL_STR_LONG];
-    spiral_expand_path(cfg->theme.wallpaper_path, expanded, sizeof(expanded));
-    struct stat st;
-    if (stat(expanded, &st) != 0) {
-        return false;
-    }
+static cairo_surface_t *wallpaper, *blurred;
+static int wallpaper_blur;
+
+void spiral_ui_clear_wallpaper_cache(void) {
+    if (wallpaper) cairo_surface_destroy(wallpaper);
+    if (blurred) cairo_surface_destroy(blurred);
+    wallpaper = blurred = NULL;
+    spiral_media_clear();
+}
+
+static bool ensure_wallpaper_cache(const struct spiral_config *cfg, int w, int h) {
+    cairo_surface_t *image = spiral_media_get(cfg->theme.wallpaper_path, w, h, MEDIA_WALLPAPER);
     int blur = cfg->theme.blur;
     if (blur < 0) blur = 0;
     if (blur > 40) blur = 40;
-
-    bool wp_valid = g_wp_cache.wallpaper &&
-                    strcmp(g_wp_cache.path, expanded) == 0 &&
-                    g_wp_cache.mtime == st.st_mtime &&
-                    g_wp_cache.width == W &&
-                    g_wp_cache.height == H;
-    if (!wp_valid) {
-        spiral_ui_clear_wallpaper_cache();
-        cairo_surface_t *raw = load_raw_image_surface(expanded);
-        if (!raw) return false;
-        g_wp_cache.wallpaper = scale_cover_surface(raw, W, H);
-        cairo_surface_destroy(raw);
-        if (!g_wp_cache.wallpaper) return false;
-        snprintf(g_wp_cache.path, sizeof(g_wp_cache.path), "%s", expanded);
-        g_wp_cache.mtime = st.st_mtime;
-        g_wp_cache.width = W;
-        g_wp_cache.height = H;
-        g_wp_cache.blur = -1;
+    if (wallpaper != image || wallpaper_blur != blur) {
+        if (wallpaper) cairo_surface_destroy(wallpaper);
+        if (blurred) cairo_surface_destroy(blurred);
+        wallpaper = image ? cairo_surface_reference(image) : NULL;
+        blurred = make_blurred_surface(image, w, h, blur);
+        wallpaper_blur = blur;
     }
-    if (g_wp_cache.blur != blur) {
-        if (g_wp_cache.blurred) {
-            cairo_surface_destroy(g_wp_cache.blurred);
-            g_wp_cache.blurred = NULL;
-        }
-        if (blur > 0) {
-            g_wp_cache.blurred = make_blurred_surface(g_wp_cache.wallpaper, W, H, blur);
-        }
-        g_wp_cache.blur = blur;
-    }
-    return g_wp_cache.wallpaper != NULL;
+    return wallpaper != NULL;
 }
 
-static uint64_t fnv1a_thumb_hash(const char *path, time_t mtime, off_t sz) {
-    uint64_t h = 1469598103934665603ULL;
-    for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
-        h ^= (uint64_t)(*p);
-        h *= 1099511628211ULL;
-    }
-    uint64_t m = (uint64_t)mtime;
-    uint64_t s = (uint64_t)sz;
-    h ^= m; h *= 1099511628211ULL;
-    h ^= s; h *= 1099511628211ULL;
-    return h;
+static cairo_surface_t *get_icon_surface(const char *path, int side) {
+    int target = side < 24 ? 24 : side > 96 ? 96 : side;
+    return spiral_media_get(path, target, target, MEDIA_ICON);
 }
 
-static bool build_video_thumb_file(const char *src_path, time_t mtime, off_t sz,
-                                   char *out_jpg, size_t cap) {
-    const char *xdg = getenv("XDG_CACHE_HOME");
-    const char *home = getenv("HOME");
-    char cache_dir[SPIRAL_STR_LONG + 32];
-    if (xdg && xdg[0]) {
-        snprintf(cache_dir, sizeof(cache_dir), "%.450s/spiral/thumbs", xdg);
-    } else if (home && home[0]) {
-        snprintf(cache_dir, sizeof(cache_dir), "%.450s/.cache/spiral/thumbs", home);
-    } else {
-        return false;
-    }
-    uint64_t hash = fnv1a_thumb_hash(src_path, mtime, sz);
-    snprintf(out_jpg, cap, "%.480s/%016llx.jpg", cache_dir, (unsigned long long)hash);
-    struct stat st;
-    if (stat(out_jpg, &st) == 0 && st.st_size > 0) return true;
-
-    spiral_ensure_parent_dir(out_jpg);
-    pid_t pid = fork();
-    if (pid == 0) {
-        int devnull = open("/dev/null", O_WRONLY);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            close(devnull);
-        }
-        execlp("ffmpegthumbnailer", "ffmpegthumbnailer",
-               "-i", src_path, "-o", out_jpg, "-s", "256", (char *)NULL);
-        _exit(127);
-    }
-    if (pid < 0) return false;
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        break;
-    }
-    return stat(out_jpg, &st) == 0 && st.st_size > 0;
-}
-
-static cairo_surface_t *scale_contain_surface(cairo_surface_t *src, int dst_w, int dst_h) {
-    int iw = cairo_image_surface_get_width(src);
-    int ih = cairo_image_surface_get_height(src);
-    if (iw <= 0 || ih <= 0 || dst_w <= 0 || dst_h <= 0) return NULL;
-    cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dst_w, dst_h);
-    cairo_t *cr = cairo_create(out);
-    double sx = (double)dst_w / (double)iw;
-    double sy = (double)dst_h / (double)ih;
-    double scale = sx < sy ? sx : sy;
-    double ox = ((double)dst_w - (double)iw * scale) * 0.5;
-    double oy = ((double)dst_h - (double)ih * scale) * 0.5;
-    cairo_translate(cr, ox, oy);
-    cairo_scale(cr, scale, scale);
-    cairo_set_source_surface(cr, src, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
-    cairo_paint(cr);
-    cairo_destroy(cr);
-    cairo_surface_flush(out);
-    return out;
-}
-
-static cairo_surface_t *get_icon_surface(const char *path, int side_px) {
-    if (!path || !path[0]) return NULL;
-    struct stat st;
-    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return NULL;
-
-    int target = side_px;
-    if (target < 24) target = 24;
-    if (target > 96) target = 96;
-
-    int victim = 0;
-    uint64_t oldest = UINT64_MAX;
-    for (int i = 0; i < ICON_CACHE_MAX; i++) {
-        struct spiral_thumb_entry *e = &g_icon_cache[i];
-        if (e->path[0] &&
-            strcmp(e->path, path) == 0 &&
-            e->mtime == st.st_mtime &&
-            e->file_size == st.st_size &&
-            e->target_px == target) {
-            e->stamp = ++g_thumb_clock;
-            return e->failed ? NULL : e->surf;
-        }
-        if (!e->path[0]) {
-            victim = i;
-            oldest = 0;
-        } else if (e->stamp < oldest) {
-            oldest = e->stamp;
-            victim = i;
-        }
-    }
-
-    struct spiral_thumb_entry *slot = &g_icon_cache[victim];
-    if (slot->surf) {
-        cairo_surface_destroy(slot->surf);
-        slot->surf = NULL;
-    }
-    snprintf(slot->path, sizeof(slot->path), "%s", path);
-    slot->mtime = st.st_mtime;
-    slot->file_size = st.st_size;
-    slot->target_px = target;
-    slot->stamp = ++g_thumb_clock;
-    slot->failed = true;
-
-    cairo_surface_t *raw = load_raw_image_surface(path);
-    if (!raw) return NULL;
-    slot->surf = scale_contain_surface(raw, target, target);
-    cairo_surface_destroy(raw);
-    if (!slot->surf) return NULL;
-    slot->failed = false;
-    return slot->surf;
-}
-
-static cairo_surface_t *get_thumb_surface(const char *path, int side_px) {
-    if (!path || !path[0]) return NULL;
-    char expanded[SPIRAL_STR_LONG];
-    spiral_expand_path(path, expanded, sizeof(expanded));
-    struct stat st;
-    if (stat(expanded, &st) != 0 || !S_ISREG(st.st_mode)) return NULL;
-
-    int target = side_px;
-    if (target < 64) target = 64;
-    if (target > 256) target = 256;
-
-    int victim = 0;
-    uint64_t oldest = UINT64_MAX;
-    for (int i = 0; i < THUMB_CACHE_MAX; i++) {
-        struct spiral_thumb_entry *e = &g_thumb_cache[i];
-        if (e->path[0] &&
-            strcmp(e->path, expanded) == 0 &&
-            e->mtime == st.st_mtime &&
-            e->file_size == st.st_size &&
-            e->target_px == target) {
-            e->stamp = ++g_thumb_clock;
-            return e->failed ? NULL : e->surf;
-        }
-        if (!e->path[0]) {
-            victim = i;
-            oldest = 0;
-        } else if (e->stamp < oldest) {
-            oldest = e->stamp;
-            victim = i;
-        }
-    }
-
-    struct spiral_thumb_entry *slot = &g_thumb_cache[victim];
-    if (slot->surf) {
-        cairo_surface_destroy(slot->surf);
-        slot->surf = NULL;
-    }
-    snprintf(slot->path, sizeof(slot->path), "%s", expanded);
-    slot->mtime = st.st_mtime;
-    slot->file_size = st.st_size;
-    slot->target_px = target;
-    slot->stamp = ++g_thumb_clock;
-    slot->failed = true;
-
-    cairo_surface_t *raw = NULL;
-    if (spiral_is_video_file(expanded)) {
-        char jpg[SPIRAL_STR_LONG + 64];
-        if (build_video_thumb_file(expanded, st.st_mtime, st.st_size, jpg, sizeof(jpg))) {
-            raw = load_raw_image_surface(jpg);
-        }
-    } else if (spiral_is_image_file(expanded)) {
-        raw = load_raw_image_surface(expanded);
-    }
-    if (!raw) return NULL;
-
-    slot->surf = scale_cover_surface(raw, target, target);
-    cairo_surface_destroy(raw);
-    if (!slot->surf) return NULL;
-    slot->failed = false;
-    return slot->surf;
+static cairo_surface_t *get_thumb_surface(const char *path, int side) {
+    int target = side < 64 ? 64 : side > 256 ? 256 : side;
+    return spiral_media_get(path, target, target, MEDIA_THUMB);
 }
 
 static void draw_text_preview(cairo_t *cr, const struct spiral_config *cfg,
@@ -1559,11 +1223,11 @@ void spiral_ui_render_screen(cairo_t *cr, const struct spiral_config *cfg,
     bool has_wp = ensure_wallpaper_cache(cfg, layout->output_w, layout->output_h);
     cairo_surface_t *tile_bg = NULL;
     if (has_wp) {
-        cairo_set_source_surface(cr, g_wp_cache.wallpaper, 0, 0);
+        cairo_set_source_surface(cr, wallpaper, 0, 0);
         cairo_paint(cr);
         set_rgb(cr, spiral_ui_hex_rgb(cfg->theme.bg_hex), 0.16);
         cairo_paint(cr);
-        tile_bg = g_wp_cache.blurred ? g_wp_cache.blurred : g_wp_cache.wallpaper;
+        tile_bg = blurred ? blurred : wallpaper;
     } else {
         set_rgb(cr, spiral_ui_hex_rgb(cfg->theme.bg_hex), 1.0);
         cairo_paint(cr);

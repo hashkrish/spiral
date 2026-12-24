@@ -5,6 +5,7 @@
 #include "spiral_compositor.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
+#include "spiral_media.h"
 
 #include <linux/input-event-codes.h>
 #include <stdio.h>
@@ -1917,6 +1918,18 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
     if (server->app_visible) server->app_dirty = true;
 }
 
+static int handle_children(void *data) {
+    struct spiral_server *server = data;
+    pid_t pid;
+    int status;
+    bool changed = false;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+        changed |= spiral_media_complete(pid, status);
+    if (changed) redraw(server);
+    wl_event_source_timer_update(server->child_timer, spiral_media_poll() ? 30 : 250);
+    return 0;
+}
+
 static int handle_refresh_timer(void *data) {
     struct spiral_server *server = data;
 
@@ -2109,6 +2122,10 @@ int spiral_server_init(struct spiral_server *server,
     safe_copy(server->socket_name, sizeof(server->socket_name), socket);
     setenv("WAYLAND_DISPLAY", socket, 1);
 
+    server->child_timer = wl_event_loop_add_timer(server->event_loop, handle_children, server);
+    if (!server->child_timer) return -1;
+    wl_event_source_timer_update(server->child_timer, 30);
+
     server->refresh_timer = wl_event_loop_add_timer(server->event_loop, handle_refresh_timer, server);
     wl_event_source_timer_update(server->refresh_timer, 2000);
 
@@ -2148,6 +2165,7 @@ void spiral_server_destroy(struct spiral_server *server) {
     spiral_llm_destroy(&server->llm);
     spiral_ui_clear_wallpaper_cache();
 
+    if (server->child_timer) wl_event_source_remove(server->child_timer);
     if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);
     if (server->save_timer) wl_event_source_remove(server->save_timer);
     if (server->wl_display) wl_display_destroy_clients(server->wl_display);
