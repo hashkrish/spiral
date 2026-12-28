@@ -96,6 +96,7 @@ struct spiral_center_spec {
     char hint[SPIRAL_STR_MED];
     const char *swatch_hex;  /* Optional live color swatch preview */
     bool hint_is_error;
+    bool read_only;
 };
 
 /* Pure data model for any complete Spiral screen. */

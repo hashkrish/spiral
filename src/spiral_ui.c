@@ -924,6 +924,11 @@ static void draw_center_input_shaped(cairo_t *cr, const struct spiral_config *cf
         return;
     }
 
+    if (input->read_only) {
+        pango_layout_set_alignment(line, align);
+        pango_layout_set_height(line, (int)(box_h * PANGO_SCALE));
+        pango_layout_set_ellipsize(line, PANGO_ELLIPSIZE_END);
+    }
     char *valid = g_utf8_make_valid(text, -1);
     int vlen = (int)strlen(valid);
     pango_layout_set_text(line, valid, vlen);
@@ -931,18 +936,17 @@ static void draw_center_input_shaped(cairo_t *cr, const struct spiral_config *cf
     int th = 0;
     pango_layout_get_pixel_size(line, NULL, &th);
 
-    PangoRectangle strong_pos;
-    pango_layout_get_cursor_pos(line, vlen, &strong_pos, NULL);
-    double caret_x = (double)strong_pos.x / PANGO_SCALE;
-    double caret_y = (double)strong_pos.y / PANGO_SCALE;
-    double caret_h = (double)strong_pos.height / PANGO_SCALE;
-    if (caret_h < size * 0.9) caret_h = size * 1.05;
-    if (caret_x > avail_w - 2.0) caret_x = avail_w - 2.0;
-
-    double ty = (th <= box_h)
-                ? (box_top + (box_h - th) * 0.5)
-                : (box_bot - (caret_y + caret_h));
-    if (ty > box_top) ty = box_top;
+    double caret_x = 0, caret_y = 0, caret_h = 0;
+    double ty = box_top;
+    if (!input->read_only) {
+        PangoRectangle strong_pos;
+        pango_layout_get_cursor_pos(line, vlen, &strong_pos, NULL);
+        caret_x = fmin((double)strong_pos.x / PANGO_SCALE, avail_w - 2.0);
+        caret_y = (double)strong_pos.y / PANGO_SCALE;
+        caret_h = (double)strong_pos.height / PANGO_SCALE;
+        if (caret_h < size * 0.9) caret_h = size * 1.05;
+        if (th > box_h) ty = fmin(box_top, box_bot - (caret_y + caret_h));
+    }
 
     cairo_save(cr);
     cairo_rectangle(cr, left_x - 1, box_top, avail_w + 4, box_h);
@@ -951,7 +955,9 @@ static void draw_center_input_shaped(cairo_t *cr, const struct spiral_config *cf
     set_rgb(cr, ink, 1.0);
     pango_cairo_show_layout(cr, line);
     cairo_new_path(cr);
-    spiral_ui_box(cr, left_x + caret_x, ty + caret_y, 2.0, caret_h, 1.0, ink, 1.0);
+    if (!input->read_only) {
+        spiral_ui_box(cr, left_x + caret_x, ty + caret_y, 2.0, caret_h, 1.0, ink, 1.0);
+    }
     cairo_restore(cr);
     g_object_unref(line);
 }

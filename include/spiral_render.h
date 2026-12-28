@@ -20,6 +20,7 @@ struct spiral_render_state {
     bool active_is_keyboard;  /* Subtle distinction for kbd focus ring */
     bool running_flags[SPIRAL_MAX_WIDGETS];
     const char *prompt_text; /* NULL unless editing the center cell */
+    const char *prompt_feedback;
     bool llm_busy;
 };
 

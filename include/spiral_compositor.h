@@ -214,6 +214,8 @@ struct spiral_server {
     bool prompt_active;
     char prompt_buf[SPIRAL_STR_MED];
     size_t prompt_len;
+    uint64_t prompt_response_id;
+    char prompt_feedback[SPIRAL_STR_LONG];
 
     const char *startup_cmd;
     char socket_name[64];

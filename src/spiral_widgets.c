@@ -401,7 +401,7 @@ static void fill_widget_ai(struct spiral_widget_snapshot *snap,
     } else if (store->ai_status[0] != '\0') {
         safe_copy(snap->subline, sizeof(snap->subline), store->ai_status);
     } else {
-        safe_copy(snap->subline, sizeof(snap->subline), "Press / to prompt");
+        safe_copy(snap->subline, sizeof(snap->subline), "Press ? to prompt");
     }
 
     snprintf(snap->detail[0], sizeof(snap->detail[0]), "%d interactions learned", interaction_count);
@@ -411,7 +411,7 @@ static void fill_widget_ai(struct spiral_widget_snapshot *snap,
 
 void spiral_widgets_init(struct spiral_widget_store *store) {
     memset(store, 0, sizeof(*store));
-    safe_copy(store->ai_status, sizeof(store->ai_status), "Ready · click or press /");
+    safe_copy(store->ai_status, sizeof(store->ai_status), "Ready · click or press ?");
 
     for (int i = 0; i < SPIRAL_MAX_WIDGETS; i++) {
         store->data[i].meter = -1.0;

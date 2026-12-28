@@ -239,8 +239,6 @@ struct wlr_buffer *spiral_render_home(const struct spiral_render_state *st) {
             break;
         case WIDGET_AI:
             if (st->llm_busy) snprintf(t->subline, sizeof(t->subline), "Syncing…");
-            else if (!st->widgets->llm_online) snprintf(t->subline, sizeof(t->subline), "Local learning");
-            else if (!st->widgets->ai_insight[0]) snprintf(t->subline, sizeof(t->subline), "Model online");
             break;
         default:
             break;
@@ -254,6 +252,12 @@ struct wlr_buffer *spiral_render_home(const struct spiral_render_state *st) {
         screen.center_input.text = st->prompt_text;
         screen.center_input.placeholder = "Ask or prioritize…";
         snprintf(screen.center_input.hint, sizeof(screen.center_input.hint), "Enter apply · Esc cancel");
+    } else if (st->prompt_feedback) {
+        screen.has_center_input = true;
+        screen.center_input.icon = DS_ICON_AI;
+        screen.center_input.read_only = true;
+        snprintf(screen.center_input.heading, sizeof(screen.center_input.heading), "Spiral AI");
+        screen.center_input.text = st->prompt_feedback;
     }
 
     spiral_ui_render_screen(cr, st->cfg, st->layout, &screen);
@@ -262,7 +266,7 @@ struct wlr_buffer *spiral_render_home(const struct spiral_render_state *st) {
     enum spiral_cell_shape sh = st->cfg->theme.cell_shape;
     bool sq_like = (sh == CELL_SHAPE_ROUNDED || sh == CELL_SHAPE_SQUARE ||
                     sh == CELL_SHAPE_SQUIRCLE || sh == CELL_SHAPE_OCTAGON);
-    if (!st->prompt_text && sq_like) {
+    if (!screen.has_center_input && sq_like) {
         for (int rank = 0; rank < count; rank++) {
             int idx = st->learner->ordered_indices[rank];
             if (st->cfg->widgets[idx].kind == WIDGET_SYSTEM) {

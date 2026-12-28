@@ -6,8 +6,10 @@
 #include "spiral_widgets.h"
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 struct spiral_llm_request {
+    uint64_t prompt_id;
     char system_prompt[1024];
     char user_prompt[4096];
     char widget_ids[SPIRAL_MAX_WIDGETS][SPIRAL_STR_SMALL];
@@ -15,6 +17,7 @@ struct spiral_llm_request {
 };
 
 struct spiral_llm_response {
+    uint64_t prompt_id;
     bool ok;
     bool online;
     char error[SPIRAL_STR_MED];
@@ -36,6 +39,8 @@ struct spiral_llm_client {
     bool has_pending;
     bool has_result;
     bool in_flight;
+    unsigned config_generation;
+    uint64_t next_prompt_id;
     struct spiral_llm_request pending;
     struct spiral_llm_response result;
 };
@@ -46,8 +51,8 @@ void spiral_llm_init(struct spiral_llm_client *client, const struct spiral_llm_c
 void spiral_llm_update_config(struct spiral_llm_client *client, const struct spiral_llm_config *cfg);
 void spiral_llm_destroy(struct spiral_llm_client *client);
 
-/* Queue an async sync request to the configured local LLM (non-blocking). */
-void spiral_llm_request_sync(struct spiral_llm_client *client,
+/* Queue a request and return its prompt ID, or 0 for background or skipped requests. */
+uint64_t spiral_llm_request_sync(struct spiral_llm_client *client,
                              const struct spiral_config *cfg,
                              const struct spiral_learner *learner,
                              const struct spiral_widget_store *widgets,

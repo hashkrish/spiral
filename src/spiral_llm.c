@@ -258,6 +258,7 @@ static void *llm_worker_main(void *arg) {
         }
         struct spiral_llm_request req = client->pending;
         struct spiral_llm_config cfg = client->cfg;
+        unsigned generation = client->config_generation;
         client->has_pending = false;
         client->in_flight = true;
         pthread_mutex_unlock(&client->mu);
@@ -265,9 +266,13 @@ static void *llm_worker_main(void *arg) {
         struct spiral_llm_response res;
         execute_llm_request(&cfg, &req, &res);
 
+        res.prompt_id = req.prompt_id;
         pthread_mutex_lock(&client->mu);
-        client->result = res;
-        client->has_result = true;
+        if (!client->stop && generation == client->config_generation &&
+            (req.prompt_id || !client->has_result || !client->result.prompt_id)) {
+            client->result = res;
+            client->has_result = true;
+        }
         client->in_flight = false;
         pthread_mutex_unlock(&client->mu);
     }
@@ -290,38 +295,27 @@ void spiral_llm_init(struct spiral_llm_client *client, const struct spiral_llm_c
 
 void spiral_llm_update_config(struct spiral_llm_client *client, const struct spiral_llm_config *cfg) {
     if (!client || !cfg) return;
+    pthread_mutex_lock(&client->mu);
+    client->cfg = *cfg;
+    client->config_generation++;
+    client->has_pending = false;
+    client->has_result = false;
+    client->stop = cfg->provider == LLM_PROVIDER_NONE;
+    pthread_cond_signal(&client->cv);
+    pthread_mutex_unlock(&client->mu);
+
     if (cfg->provider == LLM_PROVIDER_NONE) {
         if (client->running) {
-            pthread_mutex_lock(&client->mu);
-            client->cfg = *cfg;
-            client->has_pending = false;
-            client->stop = true;
-            pthread_cond_signal(&client->cv);
-            pthread_mutex_unlock(&client->mu);
             pthread_join(client->thread, NULL);
             client->running = false;
-        } else {
-            pthread_mutex_lock(&client->mu);
-            client->cfg = *cfg;
-            pthread_mutex_unlock(&client->mu);
         }
         return;
     }
 
     if (!client->running) {
-        pthread_mutex_lock(&client->mu);
-        client->cfg = *cfg;
-        client->stop = false;
-        client->has_pending = false;
-        pthread_mutex_unlock(&client->mu);
         if (pthread_create(&client->thread, NULL, llm_worker_main, client) == 0) {
             client->running = true;
         }
-    } else {
-        pthread_mutex_lock(&client->mu);
-        client->cfg = *cfg;
-        client->has_pending = false; /* Never forward queued prompts to a new endpoint. */
-        pthread_mutex_unlock(&client->mu);
     }
 }
 
@@ -338,13 +332,13 @@ void spiral_llm_destroy(struct spiral_llm_client *client) {
     pthread_cond_destroy(&client->cv);
 }
 
-void spiral_llm_request_sync(struct spiral_llm_client *client,
+uint64_t spiral_llm_request_sync(struct spiral_llm_client *client,
                              const struct spiral_config *cfg,
                              const struct spiral_learner *learner,
                              const struct spiral_widget_store *widgets,
                              const char *user_message) {
     if (!client->running || cfg->llm.provider == LLM_PROVIDER_NONE) {
-        return;
+        return 0;
     }
 
     char ctx[512];
@@ -358,7 +352,8 @@ void spiral_llm_request_sync(struct spiral_llm_client *client,
               "You are the ranking engine for Spiral, a Linux window manager whose tiles spiral counter-clockwise "
               "from the center (highest priority) like lowercase 'e'. Reply ONLY with compact JSON: "
               "{\"insight\":\"short status max 60 chars\",\"priorities\":[{\"id\":\"clock\",\"score\":0.85,\"hint\":\"max 28 chars\"}]} "
-              "with score in [0.0,1.0] for each widget id.");
+              "with score in [0.0,1.0] for each widget id. For a greeting or a question without "
+              "a ranking preference, put a brief direct reply in insight and leave priorities empty.");
 
     snprintf(req.user_prompt, sizeof(req.user_prompt),
              "Context: %s\nUser prompt: %s\n%s",
@@ -367,11 +362,18 @@ void spiral_llm_request_sync(struct spiral_llm_client *client,
              summary);
 
     pthread_mutex_lock(&client->mu);
+    if (user_message && user_message[0]) {
+        req.prompt_id = ++client->next_prompt_id;
+    } else if (client->has_pending && client->pending.prompt_id) {
+        pthread_mutex_unlock(&client->mu);
+        return 0;
+    }
     client->cfg = cfg->llm;
     client->pending = req;
     client->has_pending = true;
     pthread_cond_signal(&client->cv);
     pthread_mutex_unlock(&client->mu);
+    return req.prompt_id;
 }
 
 bool spiral_llm_poll_result(struct spiral_llm_client *client,

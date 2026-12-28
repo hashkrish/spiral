@@ -157,8 +157,14 @@ static void select_rank(struct spiral_server *server, int rank, bool keyboard) {
     redraw(server);
 }
 
+static void clear_prompt_feedback(struct spiral_server *server) {
+    server->prompt_response_id = 0;
+    server->prompt_feedback[0] = '\0';
+}
+
 static void set_prompt(struct spiral_server *server, bool active) {
     if (active && !visible_count(server)) return;
+    if (active) clear_prompt_feedback(server);
     server->prompt_active = active;
     server->pending_g = false;
     server->pointer_on_cell = false;
@@ -458,6 +464,7 @@ static void reload_config(struct spiral_server *server) {
     free(next);
 
     /* Edits, searches and selections may point at things that are gone. */
+    clear_prompt_feedback(server);
     server->prompt_active = false;
     server->pending_g = false;
     server->pointer_on_cell = false;
@@ -486,6 +493,7 @@ static void reload_config(struct spiral_server *server) {
 
 static void apply_settings_changes(struct spiral_server *server, unsigned chg) {
     if (chg & SETTINGS_CHG_LLM) {
+        clear_prompt_feedback(server);
         spiral_llm_update_config(&server->llm, &server->cfg.llm);
     }
     if (chg & SETTINGS_CHG_WIDGETS) {
@@ -657,6 +665,7 @@ static void render_buffers_if_dirty(struct spiral_server *server) {
             rs.active_rank = server->prompt_active ? 0 : server->selected_rank;
             rs.active_is_keyboard = !server->prompt_active && server->active_is_keyboard;
             rs.prompt_text = server->prompt_active ? server->prompt_buf : NULL;
+            rs.prompt_feedback = server->prompt_feedback[0] ? server->prompt_feedback : NULL;
             rs.llm_busy = spiral_llm_is_busy(&server->llm);
 
             struct spiral_toplevel *tl;
@@ -829,8 +838,13 @@ static void adjust_priority(struct spiral_server *server, int idx, bool pin) {
 static void apply_prompt(struct spiral_server *server) {
     if (!server->prompt_len) return;
     spiral_learner_apply_prompt(&server->learner, &server->cfg, server->prompt_buf, time(NULL));
-    spiral_llm_request_sync(&server->llm, &server->cfg, &server->learner,
-                            &server->widgets, server->prompt_buf);
+    server->prompt_response_id = spiral_llm_request_sync(&server->llm, &server->cfg,
+                                                        &server->learner, &server->widgets,
+                                                        server->prompt_buf);
+    const char *feedback = "Local ranking updated";
+    if (server->prompt_response_id) feedback = "Thinking…";
+    else if (server->cfg.llm.provider != LLM_PROVIDER_NONE) feedback = "AI service unavailable";
+    safe_copy(server->prompt_feedback, sizeof(server->prompt_feedback), feedback);
     server->last_llm_sync = time(NULL);
     set_prompt(server, false);
     select_rank(server, 0, false);
@@ -1192,6 +1206,14 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
                     spiral_search_close(&server->search);
                     redraw(server);
                 }
+            }
+            return;
+        }
+        if (server->prompt_feedback[0] && ev->button == BTN_LEFT && rank <= 0) {
+            if (rank == 0) set_prompt(server, true);
+            else {
+                clear_prompt_feedback(server);
+                redraw(server);
             }
             return;
         }
@@ -1715,6 +1737,7 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
             return true;
         }
         if (sym == XKB_KEY_Escape || sym == XKB_KEY_Home) {
+            if (sym == XKB_KEY_Escape) clear_prompt_feedback(server);
             select_rank(server, 0, false);
             return true;
         }
@@ -1750,14 +1773,16 @@ static bool handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         }
         if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
             rank = (int)(sym - XKB_KEY_1);
-            if (rank < count) activate_widget_cell(server, server->learner.ordered_indices[rank]);
+            if (rank == 0 && server->prompt_feedback[0]) set_prompt(server, true);
+            else if (rank < count) activate_widget_cell(server, server->learner.ordered_indices[rank]);
             return true;
         }
         if (rank < 0 || rank >= count) return false;
         int idx = server->learner.ordered_indices[rank];
         if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
             (!ctrl && !alt && !super && sym == XKB_KEY_space)) {
-            activate_widget_cell(server, idx);
+            if (rank == 0 && server->prompt_feedback[0]) set_prompt(server, true);
+            else activate_widget_cell(server, idx);
             return true;
         }
         bool pin = !ctrl && !alt && !super && (sym == XKB_KEY_p || sym == XKB_KEY_P);
@@ -2233,10 +2258,13 @@ static int handle_refresh_timer(void *data) {
     if (spiral_llm_poll_result(&server->llm, &res)) {
         server->widgets.llm_online = res.online;
         safe_copy(server->widgets.ai_status, sizeof(server->widgets.ai_status), res.status);
+        safe_copy(server->widgets.ai_insight, sizeof(server->widgets.ai_insight), res.insight);
+        if (res.prompt_id && res.prompt_id == server->prompt_response_id) {
+            const char *feedback = res.ok && res.insight[0] ? res.insight : res.status;
+            safe_copy(server->prompt_feedback, sizeof(server->prompt_feedback), feedback);
+            server->prompt_response_id = 0;
+        }
         if (res.ok) {
-            if (res.insight[0]) {
-                safe_copy(server->widgets.ai_insight, sizeof(server->widgets.ai_insight), res.insight);
-            }
             const char *ids[SPIRAL_MAX_WIDGETS];
             const char *hints[SPIRAL_MAX_WIDGETS];
             for (size_t i = 0; i < res.count; i++) {
