@@ -155,20 +155,20 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
 
     /* LLM & AI (8 settings -> 9-cell spiral with center hub!) */
     push_item(s, SVIEW_LLM, "LLM & AI", "provider", "Provider",
-              "Ranking backend: none (local only), ollama, or openai", SETTING_ENUM, SET_LLM_PROVIDER, -1);
+              "Ranking backend: none, Ollama, OpenAI-compatible, Codex, Pi, or Claude Code", SETTING_ENUM, SET_LLM_PROVIDER, -1);
 
     push_item(s, SVIEW_LLM, "LLM & AI", "endpoint", "Endpoint",
               "Chat completions URL for Ollama or OpenAI server", SETTING_STRING, SET_LLM_ENDPOINT, -1);
 
     push_item(s, SVIEW_LLM, "LLM & AI", "model", "Model",
-              "Model identifier sent to the LLM endpoint", SETTING_STRING, SET_LLM_MODEL, -1);
+              "Model identifier for the LLM endpoint or CLI provider", SETTING_STRING, SET_LLM_MODEL, -1);
 
     it = push_item(s, SVIEW_LLM, "LLM & AI", "api_key", "API key",
                    "Optional Bearer token for authenticated endpoints", SETTING_STRING, SET_LLM_API_KEY, -1);
     if (it) it->secret = true;
 
     it = push_item(s, SVIEW_LLM, "LLM & AI", "timeout_ms", "Timeout",
-                   "HTTP timeout in ms for LLM ranking requests", SETTING_INT, SET_LLM_TIMEOUT_MS, -1);
+                   "Request timeout in ms (CLI providers use at least 30000)", SETTING_INT, SET_LLM_TIMEOUT_MS, -1);
     if (it) { it->min_val = 200; it->max_val = 60000; it->step = 250; }
 
     it = push_item(s, SVIEW_LLM, "LLM & AI", "sync_interval_sec", "Sync interval",
@@ -309,7 +309,18 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
 
     case SET_LLM_PROVIDER:           safe_copy(out, cap, spiral_llm_provider_to_str(cfg->llm.provider)); break;
     case SET_LLM_ENDPOINT:           safe_copy(out, cap, cfg->llm.endpoint); break;
-    case SET_LLM_MODEL:              safe_copy(out, cap, cfg->llm.model); break;
+    case SET_LLM_MODEL:
+        if (cfg->llm.provider == LLM_PROVIDER_CODEX) {
+            safe_copy(out, cap, !cfg->llm.codex_model[0] ? "Codex default" : cfg->llm.codex_model);
+        } else if (cfg->llm.provider == LLM_PROVIDER_PI) {
+            safe_copy(out, cap, !cfg->llm.pi_model[0] ? "Pi default" : cfg->llm.pi_model);
+        } else if (cfg->llm.provider == LLM_PROVIDER_CLAUDE) {
+            safe_copy(out, cap, cfg->llm.claude_model[0] ? cfg->llm.claude_model :
+                      SPIRAL_CLAUDE_DEFAULT_MODEL " (default)");
+        } else {
+            safe_copy(out, cap, cfg->llm.model);
+        }
+        break;
     case SET_LLM_API_KEY:
         if (mask_secret && cfg->llm.api_key[0]) {
             size_t len = strlen(cfg->llm.api_key);
@@ -358,6 +369,15 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
     case SET_WIDGET_CUSTOM_CMD:      safe_copy(out, cap, w ? w->custom_cmd : ""); break;
     case SET_WIDGET_REMOVE:          safe_copy(out, cap, "Delete tile"); break;
     }
+}
+
+static bool setting_visible(const struct spiral_setting_item *it,
+                            const struct spiral_config *cfg) {
+    if (cfg->llm.provider == LLM_PROVIDER_CODEX || cfg->llm.provider == LLM_PROVIDER_PI ||
+        cfg->llm.provider == LLM_PROVIDER_CLAUDE) {
+        return it->field != SET_LLM_ENDPOINT && it->field != SET_LLM_API_KEY;
+    }
+    return true;
 }
 
 static bool item_matches_query(const struct spiral_setting_item *it,
@@ -517,7 +537,8 @@ static void build_cells(struct spiral_settings *s, const struct spiral_config *c
         safe_copy(hub.title, sizeof(hub.title), "Search");
         s->cell_count = 1; /* Reserve rank 0 for the center Search hub */
         for (size_t i = 0; i < s->item_count; i++) {
-            if (!item_matches_query(&s->items[i], cfg, s->search_query)) continue;
+            if (!setting_visible(&s->items[i], cfg) ||
+                !item_matches_query(&s->items[i], cfg, s->search_query)) continue;
             s->match_count++;
             if (s->cell_count < SPIRAL_MAX_CELLS) {
                 push_setting_cell(s, cfg, (int)i, true);
@@ -555,6 +576,9 @@ static void build_cells(struct spiral_settings *s, const struct spiral_config *c
 
             char llm_sub[64];
             if (cfg->llm.provider == LLM_PROVIDER_NONE) safe_copy(llm_sub, sizeof(llm_sub), "Local ML only");
+            else if (cfg->llm.provider == LLM_PROVIDER_CODEX) safe_copy(llm_sub, sizeof(llm_sub), "ChatGPT via Codex");
+            else if (cfg->llm.provider == LLM_PROVIDER_PI) safe_copy(llm_sub, sizeof(llm_sub), "Pi");
+            else if (cfg->llm.provider == LLM_PROVIDER_CLAUDE) safe_copy(llm_sub, sizeof(llm_sub), "Claude Code");
             else safe_copy(llm_sub, sizeof(llm_sub), cfg->llm.model[0] ? cfg->llm.model : spiral_llm_provider_to_str(cfg->llm.provider));
             push_category_cell(s, SVIEW_LLM, "LLM & AI", llm_sub, "#bba4ff", false);
 
@@ -588,7 +612,9 @@ static void build_cells(struct spiral_settings *s, const struct spiral_config *c
             safe_copy(hub.subline, sizeof(hub.subline),
                       s->status_msg[0] ? s->status_msg : "Esc back · / search");
             for (size_t i = 0; i < s->item_count; i++) {
-                if (s->items[i].view == SVIEW_LLM) push_setting_cell(s, cfg, (int)i, false);
+                if (s->items[i].view == SVIEW_LLM && setting_visible(&s->items[i], cfg)) {
+                    push_setting_cell(s, cfg, (int)i, false);
+                }
             }
             break;
 
@@ -794,6 +820,18 @@ static void format_raw_edit_value(const struct spiral_setting_item *item,
         else if (item->field == SET_GEN_CELL_SHRINK) snprintf(out, cap, "%.2f", cfg->cell_shrink);
         else if (item->field == SET_GEN_SCALE) snprintf(out, cap, "%.2f", cfg->scale);
         else if (item->field == SET_THEME_OPACITY) snprintf(out, cap, "%.2f", cfg->theme.opacity);
+        return;
+    }
+    if (item->field == SET_LLM_MODEL && cfg->llm.provider == LLM_PROVIDER_CODEX) {
+        safe_copy(out, cap, cfg->llm.codex_model);
+        return;
+    }
+    if (item->field == SET_LLM_MODEL && cfg->llm.provider == LLM_PROVIDER_PI) {
+        safe_copy(out, cap, cfg->llm.pi_model);
+        return;
+    }
+    if (item->field == SET_LLM_MODEL && cfg->llm.provider == LLM_PROVIDER_CLAUDE) {
+        safe_copy(out, cap, cfg->llm.claude_model);
         return;
     }
     spiral_settings_format_value(item, cfg, false, out, cap);
@@ -1011,7 +1049,8 @@ static unsigned step_item(struct spiral_settings *s,
         chg |= SETTINGS_CHG_CONFIG;
         break;
     case SET_LLM_PROVIDER: {
-        int p = ((int)cfg->llm.provider + (dir >= 0 ? 1 : -1) + 3) % 3;
+        const int count = LLM_PROVIDER_CLAUDE + 1;
+        int p = ((int)cfg->llm.provider + (dir >= 0 ? 1 : -1) + count) % count;
         cfg->llm.provider = (enum spiral_llm_provider)p;
         chg |= SETTINGS_CHG_CONFIG | SETTINGS_CHG_LLM;
         break;
@@ -1518,7 +1557,18 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
         safe_copy(cfg->llm.endpoint, sizeof(cfg->llm.endpoint), val);
         chg |= SETTINGS_CHG_LLM;
         break;
-    case SET_LLM_MODEL:              safe_copy(cfg->llm.model, sizeof(cfg->llm.model), val); chg |= SETTINGS_CHG_LLM; break;
+    case SET_LLM_MODEL:
+        if (cfg->llm.provider == LLM_PROVIDER_CODEX) {
+            safe_copy(cfg->llm.codex_model, sizeof(cfg->llm.codex_model), val);
+        } else if (cfg->llm.provider == LLM_PROVIDER_PI) {
+            safe_copy(cfg->llm.pi_model, sizeof(cfg->llm.pi_model), val);
+        } else if (cfg->llm.provider == LLM_PROVIDER_CLAUDE) {
+            safe_copy(cfg->llm.claude_model, sizeof(cfg->llm.claude_model), val);
+        } else {
+            safe_copy(cfg->llm.model, sizeof(cfg->llm.model), val);
+        }
+        chg |= SETTINGS_CHG_LLM;
+        break;
     case SET_LLM_API_KEY:
         if (strlen(val) >= sizeof(cfg->llm.api_key) || strpbrk(val, "\r\n")) {
             set_status(s, "Invalid key or too long", true);

@@ -1050,6 +1050,77 @@ static void test_auto_add_apps(void) {
     printf("PASS: test_auto_add_apps\n");
 }
 
+static void test_cli_providers(void) {
+    struct spiral_config cfg, loaded;
+    spiral_config_init_defaults(&cfg);
+    spiral_config_init_defaults(&loaded);
+    char path[] = "/tmp/spiral_test_cli.XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    close(fd);
+    snprintf(cfg.config_path, sizeof(cfg.config_path), "%s", path);
+
+    struct spiral_settings settings;
+    spiral_settings_init(&settings, &cfg);
+    spiral_settings_set_view(&settings, &cfg, SVIEW_LLM, -1);
+    assert(settings.cell_count == 9);
+    int provider_rank = 1;
+    int item = spiral_settings_item_at_rank(&settings, provider_rank);
+    assert(item >= 0 && settings.items[item].field == SET_LLM_PROVIDER);
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, -1) & SETTINGS_CHG_LLM);
+    assert(cfg.llm.provider == LLM_PROVIDER_CLAUDE);
+    assert(settings.cell_count == 7);
+    int model_rank = 2;
+    item = spiral_settings_item_at_rank(&settings, model_rank);
+    assert(item >= 0 && settings.items[item].field == SET_LLM_MODEL);
+    assert(strcmp(settings.cells[model_rank].subline, "haiku (default)") == 0);
+    spiral_settings_activate_rank(&settings, &cfg, model_rank);
+    assert(settings.editing && settings.edit_buf[0] == '\0');
+    spiral_settings_edit_append(&settings, "sonnet");
+    assert(spiral_settings_commit_edit(&settings, &cfg) & SETTINGS_CHG_LLM);
+    assert(spiral_config_load(&loaded, path));
+    assert(loaded.llm.provider == LLM_PROVIDER_CLAUDE);
+    assert(strcmp(loaded.llm.claude_model, "sonnet") == 0);
+
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, -1) & SETTINGS_CHG_LLM);
+    assert(cfg.llm.provider == LLM_PROVIDER_PI);
+    assert(settings.cell_count == 7);
+    item = spiral_settings_item_at_rank(&settings, model_rank);
+    assert(item >= 0 && settings.items[item].field == SET_LLM_MODEL);
+    assert(strcmp(settings.cells[model_rank].subline, "Pi default") == 0);
+    spiral_settings_activate_rank(&settings, &cfg, model_rank);
+    assert(settings.editing && settings.edit_buf[0] == '\0');
+    spiral_settings_edit_append(&settings, "ollama/qwen2.5:0.5b");
+    assert(spiral_settings_commit_edit(&settings, &cfg) & SETTINGS_CHG_LLM);
+    assert(spiral_config_load(&loaded, path));
+    assert(loaded.llm.provider == LLM_PROVIDER_PI);
+    assert(strcmp(loaded.llm.pi_model, "ollama/qwen2.5:0.5b") == 0);
+
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, -1) & SETTINGS_CHG_LLM);
+    assert(cfg.llm.provider == LLM_PROVIDER_CODEX);
+    assert(settings.cell_count == 7);
+    item = spiral_settings_item_at_rank(&settings, model_rank);
+    assert(item >= 0 && settings.items[item].field == SET_LLM_MODEL);
+    assert(strcmp(settings.cells[model_rank].subline, "Codex default") == 0);
+    spiral_settings_activate_rank(&settings, &cfg, model_rank);
+    assert(settings.editing && settings.edit_buf[0] == '\0');
+    spiral_settings_edit_append(&settings, "gpt-6-luna");
+    assert(spiral_settings_commit_edit(&settings, &cfg) & SETTINGS_CHG_LLM);
+    assert(strcmp(cfg.llm.model, "qwen2.5:0.5b") == 0);
+    assert(spiral_config_load(&loaded, path));
+    assert(loaded.llm.provider == LLM_PROVIDER_CODEX);
+    assert(strcmp(loaded.llm.codex_model, "gpt-6-luna") == 0);
+    assert(strcmp(loaded.llm.pi_model, "ollama/qwen2.5:0.5b") == 0);
+    assert(strcmp(loaded.llm.claude_model, "sonnet") == 0);
+    assert(loaded.llm.sync_interval_sec == 0);
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, 1) & SETTINGS_CHG_LLM);
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, 1) & SETTINGS_CHG_LLM);
+    assert(spiral_settings_step_rank(&settings, &cfg, provider_rank, 1) & SETTINGS_CHG_LLM);
+    assert(cfg.llm.provider == LLM_PROVIDER_NONE);
+    assert(settings.cell_count == 9);
+    unlink(path);
+}
+
 static void test_security_boundaries(void) {
     struct spiral_config cfg;
     spiral_config_init_defaults(&cfg);
@@ -1198,6 +1269,7 @@ static void test_lock_settings(void) {
 }
 
 int main(void) {
+    test_cli_providers();
     test_security_boundaries();
     test_max_cells();
     test_layout_hit_test();

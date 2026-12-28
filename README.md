@@ -163,6 +163,36 @@ Spiral adds frequently used apps to Home by default. Under `[general]`, set `aut
 
 ## Optional model ranking
 
+### ChatGPT subscription
+
+Install a recent Codex CLI on Spiral’s `PATH` and run `codex login` to sign in with your ChatGPT account. If you’re already signed in, check with `codex login status`. Spiral uses your account’s Codex allowance. Set **Model** in LLM & AI or use `codex_model` in the file. Leave it blank to use the CLI default. [Codex authentication](https://learn.chatgpt.com/docs/auth)
+
+Choose **Settings → LLM & AI → Provider → codex** and set **Sync interval** to **0** for manual use. You can also set these options in `spiral.conf`.
+
+```ini
+[llm]
+provider = codex
+codex_model = gpt-6-luna
+timeout_ms = 60000
+sync_interval_sec = 0
+```
+
+On Home, press **?**, type a question or a ranking preference such as `prioritize music and web`, and press **Enter**. The center tile shows progress and the reply. Press **Esc** to dismiss it, or press **?** to start another prompt. The Codex provider uses a minimum timeout of 30 seconds.
+
+### Pi harness (experimental)
+
+Put the [Pi CLI](https://pi.dev/) on Spiral’s `PATH` and configure a model and sign in through Pi. In **Settings → LLM & AI**, choose **Provider → pi** and leave **Sync interval** at **0** to send requests only on demand. Set **Model** to a Pi model such as `provider/model`, or leave it blank to use Pi’s default. The equivalent keys in `spiral.conf` are `provider`, `pi_model`, and `sync_interval_sec` in the `[llm]` section.
+
+Press **?** on Home to submit a prompt and read the reply in Spiral’s center tile. Spiral starts a fresh Pi process for each request with tools, extensions, and session saving disabled. The Pi provider uses a minimum timeout of 30 seconds.
+
+### Claude Code
+
+Put a recent [Claude Code CLI](https://code.claude.com/docs/en/setup) with `--safe-mode` support on Spiral’s `PATH` and sign in with `claude auth login`. Choose **Settings → LLM & AI → Provider → claude**. Leave **Model** blank to use the `haiku` alias, which lets Claude Code pick the current Haiku model. Enter an alias such as `sonnet` or a full model ID to override it. In `spiral.conf`, use `provider = claude` and the optional `claude_model` key in `[llm]`.
+
+With **Sync interval** set to **0**, press **?** on Home to send a prompt on demand and see the reply in the center tile. Spiral runs Claude Code in print mode with tools and session saving disabled. The Claude Code provider uses a minimum timeout of 30 seconds.
+
+### Ollama and OpenAI-compatible endpoints
+
 Spiral uses local ranking by default. To enable manual requests to Ollama, set the following in `spiral.conf`.
 
 ```ini

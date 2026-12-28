@@ -156,6 +156,9 @@ enum spiral_llm_provider spiral_llm_provider_from_str(const char *s) {
     if (!s) return LLM_PROVIDER_NONE;
     if (strcasecmp(s, "ollama") == 0) return LLM_PROVIDER_OLLAMA;
     if (strcasecmp(s, "openai") == 0) return LLM_PROVIDER_OPENAI;
+    if (strcasecmp(s, "codex") == 0) return LLM_PROVIDER_CODEX;
+    if (strcasecmp(s, "pi") == 0) return LLM_PROVIDER_PI;
+    if (strcasecmp(s, "claude") == 0) return LLM_PROVIDER_CLAUDE;
     return LLM_PROVIDER_NONE;
 }
 
@@ -163,6 +166,9 @@ const char *spiral_llm_provider_to_str(enum spiral_llm_provider p) {
     switch (p) {
     case LLM_PROVIDER_OLLAMA: return "ollama";
     case LLM_PROVIDER_OPENAI: return "openai";
+    case LLM_PROVIDER_CODEX: return "codex";
+    case LLM_PROVIDER_PI: return "pi";
+    case LLM_PROVIDER_CLAUDE: return "claude";
     default: return "none";
     }
 }
@@ -582,6 +588,9 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
             if (strcmp(key, "provider") == 0) {
                 cfg->llm.provider = spiral_llm_provider_from_str(val);
             } else if (strcmp(key, "endpoint") == 0) copy_str(cfg->llm.endpoint, sizeof(cfg->llm.endpoint), val);
+            else if (strcmp(key, "codex_model") == 0) copy_str(cfg->llm.codex_model, sizeof(cfg->llm.codex_model), val);
+            else if (strcmp(key, "pi_model") == 0) copy_str(cfg->llm.pi_model, sizeof(cfg->llm.pi_model), val);
+            else if (strcmp(key, "claude_model") == 0) copy_str(cfg->llm.claude_model, sizeof(cfg->llm.claude_model), val);
             else if (strcmp(key, "model") == 0) copy_str(cfg->llm.model, sizeof(cfg->llm.model), val);
             else if (strcmp(key, "api_key") == 0) copy_str(cfg->llm.api_key, sizeof(cfg->llm.api_key), val);
             else if (strcmp(key, "timeout_ms") == 0) cfg->llm.timeout_ms = atoi(val);
@@ -679,6 +688,9 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "provider = %s\n", spiral_llm_provider_to_str(cfg->llm.provider));
     fprintf(fp, "endpoint = %s\n", cfg->llm.endpoint);
     fprintf(fp, "model = %s\n", cfg->llm.model);
+    if (cfg->llm.codex_model[0]) fprintf(fp, "codex_model = %s\n", cfg->llm.codex_model);
+    if (cfg->llm.pi_model[0]) fprintf(fp, "pi_model = %s\n", cfg->llm.pi_model);
+    if (cfg->llm.claude_model[0]) fprintf(fp, "claude_model = %s\n", cfg->llm.claude_model);
     fprintf(fp, "api_key = %s\n", cfg->llm.api_key);
     fprintf(fp, "timeout_ms = %d\n", cfg->llm.timeout_ms);
     fprintf(fp, "sync_interval_sec = %d\n", cfg->llm.sync_interval_sec);

@@ -1,13 +1,25 @@
+#define _GNU_SOURCE
 #include "spiral_llm.h"
 
 #include <curl/curl.h>
 #include <json-c/json.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <stdint.h>
 #include <math.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+extern char **environ;
 
 /* Use libcurl's own parser and pass that same parsed URL to the transfer. */
 static CURLU *checked_url(const char *endpoint, bool *local) {
@@ -118,6 +130,192 @@ static void parse_llm_json_payload(const char *content, struct spiral_llm_respon
     }
 
     json_object_put(parsed);
+}
+
+static pid_t spawn_cli(struct spiral_llm_client *client, unsigned generation,
+                       int input_fd, int output_fd, char *const argv[], const char *cwd) {
+    posix_spawnattr_t attr;
+    int rc = posix_spawnattr_init(&attr);
+    if (rc) return -rc;
+    posix_spawn_file_actions_t actions;
+    rc = posix_spawn_file_actions_init(&actions);
+    if (rc) {
+        posix_spawnattr_destroy(&attr);
+        return -rc;
+    }
+    rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSID);
+    if (!rc && cwd) rc = posix_spawn_file_actions_addchdir_np(&actions, cwd);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, input_fd, STDIN_FILENO);
+    if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, output_fd, STDOUT_FILENO);
+    if (!rc) rc = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+    pid_t pid = 0;
+    pthread_mutex_lock(&client->mu);
+    if (client->stop || generation != client->config_generation) rc = ECANCELED;
+    if (!rc) rc = posix_spawnp(&pid, argv[0], &actions, &attr, argv, environ);
+    if (!rc) client->child_pid = pid;
+    pthread_mutex_unlock(&client->mu);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+    return rc ? -rc : pid;
+}
+
+static int64_t monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static const char *read_cli(struct spiral_llm_client *client, unsigned generation,
+                            int output_fd, int timeout_ms, struct mem_buf *mem,
+                            const char *failure) {
+    int64_t deadline = monotonic_ms() + timeout_ms;
+    struct pollfd output = {.fd = output_fd, .events = POLLIN};
+    const char *error = NULL;
+    for (;;) {
+        pthread_mutex_lock(&client->mu);
+        bool cancelled = client->stop || generation != client->config_generation;
+        pid_t pid = client->child_pid;
+        int status = client->child_status;
+        if (pid && waitpid(pid, &status, WNOHANG) == pid) {
+            client->child_status = status;
+            client->child_pid = pid = 0;
+        }
+        pthread_mutex_unlock(&client->mu);
+
+        if (cancelled) { error = "request cancelled"; break; }
+        if (!pid && (!WIFEXITED(status) || WEXITSTATUS(status))) {
+            error = failure;
+            break;
+        }
+        if (!pid && output.fd < 0) break;
+        int64_t remaining = deadline - monotonic_ms();
+        if (remaining <= 0) { error = "timed out"; break; }
+
+        int ready = poll(&output, 1, remaining < 50 ? (int)remaining : 50);
+        if (ready < 0 && errno != EINTR) { error = "output unavailable"; break; }
+        if (ready <= 0) continue;
+        char chunk[4096];
+        ssize_t len = read(output.fd, chunk, sizeof(chunk));
+        if (!len) output.fd = -1;
+        else if (len < 0 && errno != EINTR) { error = "output unavailable"; break; }
+        else if (len > 0 && !write_cb(chunk, 1, (size_t)len, mem)) {
+            error = "output exceeds limit";
+            break;
+        }
+    }
+
+    pthread_mutex_lock(&client->mu);
+    if (client->child_pid) {
+        pid_t pid = client->child_pid;
+        kill(-pid, SIGKILL);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        client->child_pid = 0;
+    }
+    pthread_mutex_unlock(&client->mu);
+    return error;
+}
+
+static void execute_cli_request(struct spiral_llm_client *client, unsigned generation,
+                                struct spiral_llm_config *cfg, struct spiral_llm_request *req,
+                                struct spiral_llm_response *res) {
+    char codex_model[SPIRAL_STR_MED + sizeof("--model=")];
+    snprintf(codex_model, sizeof(codex_model), "--model=%s", cfg->codex_model);
+    char *codex_argv[] = {
+        "codex", "exec", "--ephemeral", "--ignore-user-config",
+        "--skip-git-repo-check", "--cd", "/", "--color", "never",
+        "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "shell_snapshot",
+        "--web-search", "disabled", "-c", "forced_login_method=chatgpt",
+        "-c", "model_provider=openai", "-c", "approval_policy=never",
+        cfg->codex_model[0] ? codex_model : "-", cfg->codex_model[0] ? "-" : NULL, NULL
+    };
+    char *pi_argv[] = {
+        "pi", "--print", "--no-session", "--no-tools", "--no-extensions", "--no-mcp",
+        "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-approve", "--offline",
+        "--system-prompt", req->system_prompt,
+        cfg->pi_model[0] ? "--model" : NULL, cfg->pi_model, NULL
+    };
+    char *claude_model = cfg->claude_model[0] ? cfg->claude_model : SPIRAL_CLAUDE_DEFAULT_MODEL;
+    char *claude_argv[] = {
+        "claude", "--print", "--safe-mode", "--no-session-persistence", "--no-chrome",
+        "--disable-slash-commands", "--strict-mcp-config", "--tools", "",
+        "--disallowed-tools", "*", "--permission-mode", "dontAsk", "--max-turns", "1",
+        "--output-format", "text", "--system-prompt", req->system_prompt,
+        "--model", claude_model, NULL
+    };
+    const char *name, *model, *failure;
+    char **argv;
+    switch (cfg->provider) {
+    case LLM_PROVIDER_CODEX:
+        name = "Codex";
+        model = cfg->codex_model;
+        failure = "failed · check codex login";
+        argv = codex_argv;
+        break;
+    case LLM_PROVIDER_PI:
+        name = "Pi";
+        model = cfg->pi_model;
+        failure = "failed · check model and Pi login";
+        argv = pi_argv;
+        break;
+    case LLM_PROVIDER_CLAUDE:
+        name = "Claude Code";
+        model = claude_model;
+        failure = "failed · check model and claude auth status";
+        argv = claude_argv;
+        break;
+    default:
+        return;
+    }
+    snprintf(res->status, sizeof(res->status), "%s input unavailable", name);
+    int fd = memfd_create("spiral-ai-prompt", MFD_CLOEXEC);
+    if (fd < 0) return;
+    FILE *input = fdopen(fd, "w");
+    if (!input) {
+        close(fd);
+        return;
+    }
+    int output[2];
+    bool codex = cfg->provider == LLM_PROVIDER_CODEX;
+    if ((codex && fprintf(input, "%s\n\n", req->system_prompt) < 0) ||
+        fputs(req->user_prompt, input) == EOF ||
+        fseek(input, 0, SEEK_SET) < 0 || pipe2(output, O_CLOEXEC) < 0) {
+        fclose(input);
+        return;
+    }
+    pid_t pid = spawn_cli(client, generation, fd, output[1], argv, codex ? NULL : "/");
+    fclose(input);
+    close(output[1]);
+    struct mem_buf mem = {0};
+    const char *error;
+    if (pid < 0) {
+        error = pid == -ENOENT ? "CLI missing from PATH" : "could not start";
+    } else {
+        int timeout = cfg->timeout_ms > 30000 ? cfg->timeout_ms : 30000;
+        error = read_cli(client, generation, output[0], timeout, &mem, failure);
+    }
+    close(output[0]);
+    if (error || !mem.size) {
+        snprintf(res->status, sizeof(res->status), "%s %s", name,
+                 error ? error : "returned an empty reply");
+    } else {
+        parse_llm_json_payload(mem.data, res);
+        res->ok = res->online = true;
+        snprintf(res->status, sizeof(res->status), "Synced · %.140s",
+                 model[0] ? model : name);
+    }
+    free(mem.data);
+}
+
+pid_t spiral_llm_reap_child(struct spiral_llm_client *client, int *status) {
+    pthread_mutex_lock(&client->mu);
+    pid_t pid = waitpid(-1, status, WNOHANG);
+    if (pid > 0 && pid == client->child_pid) {
+        client->child_status = *status;
+        client->child_pid = 0;
+    }
+    pthread_mutex_unlock(&client->mu);
+    return pid;
 }
 
 static void execute_llm_request(const struct spiral_llm_config *cfg,
@@ -263,8 +461,13 @@ static void *llm_worker_main(void *arg) {
         client->in_flight = true;
         pthread_mutex_unlock(&client->mu);
 
-        struct spiral_llm_response res;
-        execute_llm_request(&cfg, &req, &res);
+        struct spiral_llm_response res = {0};
+        if (cfg.provider == LLM_PROVIDER_CODEX || cfg.provider == LLM_PROVIDER_PI ||
+            cfg.provider == LLM_PROVIDER_CLAUDE) {
+            execute_cli_request(client, generation, &cfg, &req, &res);
+        } else {
+            execute_llm_request(&cfg, &req, &res);
+        }
 
         res.prompt_id = req.prompt_id;
         pthread_mutex_lock(&client->mu);

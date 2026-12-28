@@ -30,8 +30,13 @@ enum spiral_widget_kind {
 enum spiral_llm_provider {
     LLM_PROVIDER_NONE = 0,
     LLM_PROVIDER_OLLAMA,
-    LLM_PROVIDER_OPENAI
+    LLM_PROVIDER_OPENAI,
+    LLM_PROVIDER_CODEX,
+    LLM_PROVIDER_PI,
+    LLM_PROVIDER_CLAUDE
 };
+
+#define SPIRAL_CLAUDE_DEFAULT_MODEL "haiku"
 
 enum spiral_cell_shape {
     CELL_SHAPE_ROUNDED = 0,
@@ -62,6 +67,9 @@ struct spiral_llm_config {
     enum spiral_llm_provider provider;
     char endpoint[SPIRAL_STR_LONG];
     char model[SPIRAL_STR_MED];
+    char codex_model[SPIRAL_STR_MED];
+    char pi_model[SPIRAL_STR_MED];
+    char claude_model[SPIRAL_STR_MED];
     char api_key[SPIRAL_STR_MED];
     int timeout_ms;
     int sync_interval_sec;

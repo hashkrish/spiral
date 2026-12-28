@@ -2230,7 +2230,7 @@ static int handle_children(void *data) {
     pid_t pid;
     int status;
     bool changed = false;
-    while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
+    while ((pid = spiral_llm_reap_child(&server->llm, &status)) > 0)
         changed |= spiral_media_complete(pid, status);
     if (changed) redraw(server);
     spiral_bus_dispatch(server);

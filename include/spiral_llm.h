@@ -7,6 +7,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 struct spiral_llm_request {
     uint64_t prompt_id;
@@ -41,6 +42,8 @@ struct spiral_llm_client {
     bool in_flight;
     unsigned config_generation;
     uint64_t next_prompt_id;
+    pid_t child_pid;
+    int child_status;
     struct spiral_llm_request pending;
     struct spiral_llm_response result;
 };
@@ -50,6 +53,9 @@ bool spiral_llm_endpoint_allowed(const char *endpoint);
 void spiral_llm_init(struct spiral_llm_client *client, const struct spiral_llm_config *cfg);
 void spiral_llm_update_config(struct spiral_llm_client *client, const struct spiral_llm_config *cfg);
 void spiral_llm_destroy(struct spiral_llm_client *client);
+
+/* Reap a child alongside the worker, recording the Codex exit status if applicable. */
+pid_t spiral_llm_reap_child(struct spiral_llm_client *client, int *status);
 
 /* Queue a request and return its prompt ID, or 0 for background or skipped requests. */
 uint64_t spiral_llm_request_sync(struct spiral_llm_client *client,

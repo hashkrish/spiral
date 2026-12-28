@@ -31,7 +31,7 @@ static void print_usage(const char *prog) {
            "  /                      Universal search (widgets, apps, settings, notes, files)\n"
            "  ?                      AI prompt (wrapped inside center cell)\n"
            "  , / Ctrl+,             Open Settings app (/ searches & hides mismatches)\n"
-           "  Shift+L                Trigger async local LLM sync\n"
+           "  Shift+L                Trigger async LLM sync\n"
            "  1..9                   Quick-launch by spiral rank (keycaps opt-in)\n"
            "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
            "  Alt+Tab                Cycle open applications\n"

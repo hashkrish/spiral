@@ -26,7 +26,7 @@ weather_fetch = false
 weather_location = Local
 
 [llm]
-# provider: ollama | openai | none
+# provider: ollama | openai | codex | pi | claude | none
 # Local ranking only by default. Enable a provider to send ranking requests.
 # Use HTTPS except for localhost, 127.0.0.1 or [::1].
 provider = none
@@ -44,6 +44,25 @@ blend_weight = 0.45
 # provider = openai
 # endpoint = http://127.0.0.1:8080/v1/chat/completions
 # model = qwen2.5-0.5b-instruct
+
+# Example ChatGPT subscription via Codex CLI (sign in first with codex login):
+# provider = codex
+# codex_model = gpt-6-luna
+# timeout_ms = 60000
+# sync_interval_sec = 0
+# Leave codex_model blank for the CLI default. Codex timeout is at least 30000 ms.
+
+# Experimental Pi harness (configure a provider in Pi first):
+# provider = pi
+# pi_model = provider/model
+# sync_interval_sec = 0
+# Leave pi_model blank for Pi's default. Pi timeout is at least 30000 ms.
+
+# Claude Code (sign in first with claude auth login):
+# provider = claude
+# claude_model = haiku
+# sync_interval_sec = 0
+# Leave claude_model blank to use the haiku alias. Timeout is at least 30000 ms.
 
 [theme]
 bg = #0e1014
