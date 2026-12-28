@@ -157,6 +157,27 @@ In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value
 
 To pick a wallpaper, open **Settings → Theme → Wallpaper** or right-click an image in **Files**. Right-click the Wallpaper setting to type a path instead.
 
+### Keyboard
+
+The `[input]` section uses the same names as Hyprland's `input {}` block, so you can copy your values across. For example, to make Caps Lock act as Ctrl:
+
+```ini
+[input]
+kb_layout = us
+kb_options = ctrl:nocaps
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `kb_layout` | System default | XKB layout, or several separated by commas. |
+| `kb_variant` | System default | Variant for each layout. Requires `kb_layout`. |
+| `kb_options` | System default | XKB options such as `ctrl:nocaps`, `caps:escape`, `caps:swapescape`, or `grp:alt_shift_toggle`. |
+| `kb_model`, `kb_rules` | System default | XKB model and rules file. |
+| `repeat_rate` | `25` | Key repeats per second (0–200, 0 disables). |
+| `repeat_delay` | `450` | Milliseconds before a held key repeats (100–2000). |
+
+The settings apply to Spiral and every app in it. Press **Super+Shift+R** after editing. If the layout cannot be loaded, Spiral shows a notification and uses the default keymap. Spiral shortcuts follow the active layout, so switch to a Latin layout to use letter shortcuts.
+
 ### Automatic app shortcuts
 
 Spiral adds frequently used apps to Home by default. Under `[general]`, set `auto_add_min_uses` to adjust the threshold (1–20, default 3) or `auto_add_apps = false` to disable this feature. Removing an automatically added app in **Settings → Widgets** prevents Spiral from adding it again.

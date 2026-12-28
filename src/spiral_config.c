@@ -205,6 +205,14 @@ int spiral_normalize_lock_after(int minutes) {
     return minutes < 0 ? 0 : minutes > 240 ? 240 : minutes;
 }
 
+int spiral_normalize_repeat_rate(int rate) {
+    return rate < 0 ? 0 : rate > 200 ? 200 : rate;
+}
+
+int spiral_normalize_repeat_delay(int delay_ms) {
+    return delay_ms < 100 ? 100 : delay_ms > 2000 ? 2000 : delay_ms;
+}
+
 bool spiral_is_valid_hex_color(const char *hex) {
     if (!hex || !hex[0]) return false;
     const char *p = (hex[0] == '#') ? hex + 1 : hex;
@@ -339,6 +347,9 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     xdg_path(cfg->state_path, sizeof(cfg->state_path), "XDG_DATA_HOME", ".local/share", "spiral.db");
     xdg_path(cfg->events_path, sizeof(cfg->events_path), "XDG_DATA_HOME", ".local/share", "events.log");
     xdg_path(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), "XDG_CACHE_HOME", ".cache", "weather.txt");
+
+    cfg->input.repeat_rate = 25;
+    cfg->input.repeat_delay = 450;
 
     /* Network ranking requires an explicit provider. */
     cfg->llm.provider = LLM_PROVIDER_NONE;
@@ -584,6 +595,15 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
             else if (strcmp(key, "state_path") == 0) copy_str(cfg->state_path, sizeof(cfg->state_path), val);
             else if (strcmp(key, "events_path") == 0) copy_str(cfg->events_path, sizeof(cfg->events_path), val);
             else if (strcmp(key, "weather_cache_path") == 0) copy_str(cfg->weather_cache_path, sizeof(cfg->weather_cache_path), val);
+        } else if (strcmp(section, "input") == 0) {
+            struct spiral_input_config *in = &cfg->input;
+            if (strcmp(key, "kb_rules") == 0) copy_str(in->kb_rules, sizeof(in->kb_rules), val);
+            else if (strcmp(key, "kb_model") == 0) copy_str(in->kb_model, sizeof(in->kb_model), val);
+            else if (strcmp(key, "kb_layout") == 0) copy_str(in->kb_layout, sizeof(in->kb_layout), val);
+            else if (strcmp(key, "kb_variant") == 0) copy_str(in->kb_variant, sizeof(in->kb_variant), val);
+            else if (strcmp(key, "kb_options") == 0) copy_str(in->kb_options, sizeof(in->kb_options), val);
+            else if (strcmp(key, "repeat_rate") == 0) in->repeat_rate = spiral_normalize_repeat_rate(atoi(val));
+            else if (strcmp(key, "repeat_delay") == 0) in->repeat_delay = spiral_normalize_repeat_delay(atoi(val));
         } else if (strcmp(section, "llm") == 0) {
             if (strcmp(key, "provider") == 0) {
                 cfg->llm.provider = spiral_llm_provider_from_str(val);
@@ -683,6 +703,15 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "state_path = %s\n", cfg->state_path);
     fprintf(fp, "events_path = %s\n", cfg->events_path);
     fprintf(fp, "weather_cache_path = %s\n\n", cfg->weather_cache_path);
+
+    fprintf(fp, "[input]\n");
+    fprintf(fp, "kb_rules = %s\n", cfg->input.kb_rules);
+    fprintf(fp, "kb_model = %s\n", cfg->input.kb_model);
+    fprintf(fp, "kb_layout = %s\n", cfg->input.kb_layout);
+    fprintf(fp, "kb_variant = %s\n", cfg->input.kb_variant);
+    fprintf(fp, "kb_options = %s\n", cfg->input.kb_options);
+    fprintf(fp, "repeat_rate = %d\n", spiral_normalize_repeat_rate(cfg->input.repeat_rate));
+    fprintf(fp, "repeat_delay = %d\n\n", spiral_normalize_repeat_delay(cfg->input.repeat_delay));
 
     fprintf(fp, "[llm]\n");
     fprintf(fp, "provider = %s\n", spiral_llm_provider_to_str(cfg->llm.provider));

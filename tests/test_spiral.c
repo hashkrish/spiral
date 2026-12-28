@@ -1,5 +1,6 @@
 #include "spiral_apps.h"
 #include "spiral_config.h"
+#include "spiral_input.h"
 #include "spiral_layout.h"
 #include "spiral_llm.h"
 #include "spiral_notify.h"
@@ -1268,7 +1269,55 @@ static void test_lock_settings(void) {
     printf("PASS: test_lock_settings\n");
 }
 
+static xkb_keysym_t keymap_sym(struct xkb_keymap *keymap, const char *key) {
+    const xkb_keysym_t *syms = NULL;
+    xkb_keycode_t code = xkb_keymap_key_by_name(keymap, key);
+    assert(xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, &syms) == 1);
+    return syms[0];
+}
+
+static void test_input_config(void) {
+    char tmp[] = "/tmp/spiral_test_input.conf";
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    assert(cfg.input.repeat_rate == 25 && cfg.input.repeat_delay == 450);
+    assert(cfg.input.kb_options[0] == '\0');
+
+    FILE *fp = fopen(tmp, "w");
+    assert(fp);
+    fputs("[input]\nkb_layout = us,de\nkb_variant = ,nodeadkeys\n"
+          "kb_options = ctrl:nocaps,grp:alt_shift_toggle\n"
+          "repeat_rate = 900\nrepeat_delay = 1\n", fp);
+    fclose(fp);
+    assert(spiral_config_load(&cfg, tmp));
+    assert(cfg.input.repeat_rate == 200 && cfg.input.repeat_delay == 100);
+
+    /* Saving from Settings must keep the keyboard section. */
+    assert(spiral_config_save(&cfg, tmp));
+    struct spiral_config cfg2;
+    spiral_config_init_defaults(&cfg2);
+    assert(spiral_config_load(&cfg2, tmp));
+    assert(strcmp(cfg2.input.kb_layout, "us,de") == 0);
+    assert(strcmp(cfg2.input.kb_variant, ",nodeadkeys") == 0);
+    assert(strcmp(cfg2.input.kb_options, "ctrl:nocaps,grp:alt_shift_toggle") == 0);
+
+    bool fell_back = true;
+    struct xkb_keymap *keymap = spiral_input_compile_keymap(&cfg2.input, &fell_back);
+    assert(keymap && !fell_back);
+    assert(keymap_sym(keymap, "CAPS") == XKB_KEY_Control_L);
+    assert(xkb_keymap_num_layouts(keymap) == 2);
+    xkb_keymap_unref(keymap);
+
+    snprintf(cfg2.input.kb_layout, sizeof(cfg2.input.kb_layout), "no_such_layout");
+    keymap = spiral_input_compile_keymap(&cfg2.input, &fell_back);
+    assert(keymap && fell_back);
+    xkb_keymap_unref(keymap);
+    unlink(tmp);
+    printf("test_input_config passed\n");
+}
+
 int main(void) {
+    test_input_config();
     test_cli_providers();
     test_security_boundaries();
     test_max_cells();

@@ -92,6 +92,18 @@ struct spiral_theme {
     int blur;       /* 0..40 frosted blur radius in px */
 };
 
+/* Keyboard settings, named after Hyprland's input {} keys. Empty strings keep
+ * the xkbcommon default (XKB_DEFAULT_* environment variables, then us/pc105). */
+struct spiral_input_config {
+    char kb_rules[SPIRAL_STR_SMALL];
+    char kb_model[SPIRAL_STR_SMALL];
+    char kb_layout[SPIRAL_STR_MED];
+    char kb_variant[SPIRAL_STR_MED];
+    char kb_options[SPIRAL_STR_MED];
+    int repeat_rate;  /* Repeats per second [0..200]; 0 disables repeat */
+    int repeat_delay; /* Milliseconds before repeating [100..2000] */
+};
+
 struct spiral_config {
     int max_cells;    /* Max visible cells on Home spiral (default 9, presets 9/25/49/81) */
     int cell_size;    /* 0 = auto, or fixed pixel side [48..512] */
@@ -112,6 +124,7 @@ struct spiral_config {
     char bookmarks_path[SPIRAL_STR_LONG];
     char weather_cache_path[SPIRAL_STR_LONG];
     char font_family[SPIRAL_STR_SMALL];
+    struct spiral_input_config input;
     struct spiral_llm_config llm;
     struct spiral_theme theme;
     struct spiral_widget_def widgets[SPIRAL_MAX_WIDGETS];
@@ -129,6 +142,8 @@ enum spiral_cell_shape spiral_cell_shape_from_str(const char *s);
 const char *spiral_cell_shape_to_str(enum spiral_cell_shape shape);
 double spiral_normalize_scale(double scale);
 int spiral_normalize_lock_after(int minutes);
+int spiral_normalize_repeat_rate(int rate);
+int spiral_normalize_repeat_delay(int delay_ms);
 bool spiral_is_valid_hex_color(const char *hex);
 bool spiral_config_is_builtin_widget_id(const char *id);
 bool spiral_config_add_custom_widget(struct spiral_config *cfg, char *out_id, size_t id_cap);

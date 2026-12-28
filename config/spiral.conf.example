@@ -25,6 +25,26 @@ font_family = Adwaita Sans, Noto Sans, Sans
 weather_fetch = false
 weather_location = Local
 
+[input]
+# Keyboard settings, with the same names as Hyprland's input {} block.
+# Leave blank for the system default (XKB_DEFAULT_* variables, then us).
+# Several layouts are comma separated; kb_variant needs kb_layout set.
+# kb_layout = us,de
+# kb_variant = ,nodeadkeys
+# Comma separated XKB options (full list: /usr/share/X11/xkb/rules/base.lst):
+#   ctrl:nocaps           Caps Lock is Ctrl
+#   caps:escape           Caps Lock is Escape
+#   caps:swapescape       swap Caps Lock and Escape
+#   altwin:swap_lalt_lwin swap left Alt and Super
+#   compose:ralt          Right Alt is Compose
+#   grp:alt_shift_toggle  Alt+Shift switches layout
+# kb_options = ctrl:nocaps
+# kb_model =
+# kb_rules =
+# Key repeats per second (0-200, 0 disables) and delay before repeating (100-2000 ms)
+repeat_rate = 25
+repeat_delay = 450
+
 [llm]
 # provider: ollama | openai | codex | pi | claude | none
 # Local ranking only by default. Enable a provider to send ranking requests.

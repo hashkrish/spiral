@@ -10,6 +10,7 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/xwayland.h>
 #include "spiral_compositor.h"
+#include "spiral_input.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
 #include "spiral_media.h"
@@ -440,6 +441,27 @@ static int remap_widget(const struct spiral_config *from, const struct spiral_co
     return -1;
 }
 
+static void toast_bad_keymap(struct spiral_server *server) {
+    spiral_toast_message(server, "Keyboard config invalid", "Using the default keymap.", true);
+}
+
+/* Apply the [input] keymap and key repeat settings to one keyboard.
+ * Returns false if a fallback keymap had to be used. */
+static bool configure_keyboard(struct spiral_server *server, struct wlr_keyboard *wlr_kb) {
+    bool fell_back = false;
+    struct xkb_keymap *keymap = spiral_input_compile_keymap(&server->cfg.input, &fell_back);
+    if (keymap) {
+        wlr_keyboard_set_keymap(wlr_kb, keymap);
+        xkb_keymap_unref(keymap);
+    }
+    if (!keymap || fell_back) {
+        wlr_log(WLR_ERROR, "Invalid [input] keyboard settings; using the default keymap");
+    }
+    wlr_keyboard_set_repeat_info(wlr_kb, server->cfg.input.repeat_rate,
+                                 server->cfg.input.repeat_delay);
+    return keymap && !fell_back;
+}
+
 /* Re-read the config file and apply it to the running session. */
 static void reload_config(struct spiral_server *server) {
     struct spiral_config *next = calloc(1, sizeof(*next));
@@ -462,6 +484,12 @@ static void reload_config(struct spiral_server *server) {
     server->last_launched_widget = remap_widget(&server->cfg, next, server->last_launched_widget);
     server->cfg = *next;
     free(next);
+
+    bool keymap_ok = true;
+    struct spiral_keyboard *kb;
+    wl_list_for_each(kb, &server->keyboards, link) {
+        if (!configure_keyboard(server, kb->wlr_keyboard)) keymap_ok = false;
+    }
 
     /* Edits, searches and selections may point at things that are gone. */
     clear_prompt_feedback(server);
@@ -488,7 +516,8 @@ static void reload_config(struct spiral_server *server) {
     server->app_dirty = server->app_visible;
     redraw(server);
     wlr_log(WLR_INFO, "Reloaded %s", server->cfg.config_path);
-    spiral_toast_message(server, "Config reloaded", "", false);
+    if (keymap_ok) spiral_toast_message(server, "Config reloaded", "", false);
+    else toast_bad_keymap(server);
 }
 
 static void apply_settings_changes(struct spiral_server *server, unsigned chg) {
@@ -1852,12 +1881,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
         kb->server = server;
         kb->wlr_keyboard = wlr_kb;
 
-        struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-        struct xkb_keymap *keymap = xkb_keymap_new_from_names(ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
-        wlr_keyboard_set_keymap(wlr_kb, keymap);
-        xkb_keymap_unref(keymap);
-        xkb_context_unref(ctx);
-        wlr_keyboard_set_repeat_info(wlr_kb, 25, 450);
+        if (!configure_keyboard(server, wlr_kb)) toast_bad_keymap(server);
 
         kb->modifiers.notify = handle_keyboard_modifiers;
         wl_signal_add(&wlr_kb->events.modifiers, &kb->modifiers);

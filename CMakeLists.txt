@@ -108,6 +108,7 @@ add_executable(spiral
     src/main.c
     src/spiral_render.c
     src/spiral_compositor.c
+    src/spiral_input.c
     src/spiral_layer.c
     src/spiral_xwayland.c
     src/spiral_lock.c
@@ -158,8 +159,9 @@ target_link_libraries(spiral PRIVATE
 )
 
 enable_testing()
-add_executable(test_spiral tests/test_spiral.c)
-target_link_libraries(test_spiral PRIVATE spiral_core)
+add_executable(test_spiral tests/test_spiral.c src/spiral_input.c)
+target_include_directories(test_spiral PRIVATE ${XKBCOMMON_INCLUDE_DIRS})
+target_link_libraries(test_spiral PRIVATE spiral_core ${XKBCOMMON_LIBRARIES})
 target_compile_options(test_spiral PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L)
 add_test(NAME spiral_unit_tests COMMAND test_spiral)
 
