@@ -489,7 +489,58 @@ static void handle_app_key(struct spiral_server *server, uint32_t mods, xkb_keys
     }
 }
 
-bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+/* Keys while the Alt+Tab switcher is open. False lets the key through. */
+static bool handle_switcher_key(struct spiral_server *server, uint32_t mods, uint32_t keycode,
+                                xkb_keysym_t sym) {
+    struct spiral_switcher *sw = &server->switcher;
+    /* Modifiers, including AltGr, still reach clients. */
+    if ((sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R) ||
+        sym == XKB_KEY_ISO_Level3_Shift || sym == XKB_KEY_Mode_switch) return false;
+
+    /* Other global shortcuts drop the switcher and then act as usual. */
+    bool shift_q = (mods & WLR_MODIFIER_SHIFT) && (sym == XKB_KEY_q || sym == XKB_KEY_Q);
+    if ((mods & WLR_MODIFIER_LOGO) || server->layer_focus || shift_q || sym == XKB_KEY_F9 ||
+        sym == XKB_KEY_comma || sym == XKB_KEY_g) {
+        bool vim_g = sym == XKB_KEY_g && server->cfg.vim_keys && !(mods & WLR_MODIFIER_LOGO) &&
+                     !server->layer_focus;
+        if (!vim_g) {
+            spiral_switcher_cancel(server);
+            return false;
+        }
+    }
+
+    spiral_switcher_swallow_key(server, keycode);
+    int count = spiral_switcher_count(server);
+    int rank = sw->rank;
+    if (sym == XKB_KEY_Escape) {
+        spiral_switcher_cancel(server);
+    } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter || sym == XKB_KEY_space) {
+        spiral_switcher_commit(server);
+    } else if (sym == XKB_KEY_d || sym == XKB_KEY_D || sym == XKB_KEY_c || sym == XKB_KEY_C) {
+        spiral_switcher_close_selected(server);
+    } else if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) {
+        if ((int)(sym - XKB_KEY_1) < count) {
+            spiral_switcher_select(server, (int)(sym - XKB_KEY_1), true);
+            spiral_switcher_commit(server);
+        }
+    } else if (sym == XKB_KEY_Home) {
+        spiral_switcher_select(server, 0, true);
+    } else {
+        bool tab = sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab;
+        /* Arrows need the layout, so put the spiral up first. */
+        if (!tab) spiral_switcher_show_now(server);
+        int next = rank;
+        if ((tab || !sw->drag) &&
+            handle_spiral_nav_key(&sw->layout, count, rank, &server->pending_g,
+                                  mods & ~WLR_MODIFIER_ALT, sym, server->cfg.vim_keys, &next)) {
+            spiral_switcher_select(server, next, true);
+        }
+    }
+    return true;
+}
+
+bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, uint32_t keycode,
+                              xkb_keysym_t sym) {
     bool super = (mods & WLR_MODIFIER_LOGO) != 0;
     bool alt = (mods & WLR_MODIFIER_ALT) != 0;
     bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
@@ -497,6 +548,7 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
 
     /* Ctrl+Alt+F1..F12 switches TTY, ahead of any editor or app input */
     if (sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
+        spiral_switcher_cancel(server);
         if (server->session) {
             wlr_session_change_vt(server->session, sym - XKB_KEY_XF86Switch_VT_1 + 1);
         }
@@ -527,10 +579,19 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
         return true;
     }
 
+    if (server->switcher.open && handle_switcher_key(server, mods, keycode, sym)) return true;
+
     /* A focused layer surface takes the keyboard; only Quit and Reload stay ours. */
     if (server->layer_focus &&
         !((super || alt) && shift && (sym == XKB_KEY_Q || sym == XKB_KEY_q))) {
         return false;
+    }
+
+    /* Window switcher; Super+Tab is left alone */
+    if (alt && !super && !ctrl && (sym == XKB_KEY_Tab || sym == XKB_KEY_ISO_Left_Tab)) {
+        spiral_switcher_swallow_key(server, keycode);
+        spiral_switcher_open(server, shift || sym == XKB_KEY_ISO_Left_Tab);
+        return true;
     }
 
     if (server->prompt_active) {
@@ -585,12 +646,6 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
     if ((super || alt) && (sym == XKB_KEY_c || sym == XKB_KEY_C) &&
         !server->home_visible && server->focused) {
         spiral_tl_close(server->focused);
-        return true;
-    }
-
-    /* Cycle open apps */
-    if (alt && sym == XKB_KEY_Tab) {
-        spiral_cycle_toplevel(server);
         return true;
     }
 

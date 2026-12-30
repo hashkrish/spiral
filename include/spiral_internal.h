@@ -46,7 +46,8 @@ void spiral_seat_init(struct spiral_server *server);
 void spiral_seat_finish(struct spiral_server *server);
 
 /* spiral_keys.c */
-bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym);
+bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, uint32_t keycode,
+                              xkb_keysym_t sym);
 
 /* spiral_window.c */
 struct wlr_surface *spiral_tl_surface(const struct spiral_toplevel *tl);
@@ -58,7 +59,6 @@ bool spiral_match_widget_toplevel(const struct spiral_config *cfg,
                                   int widget_idx,
                                   const struct spiral_toplevel *tl);
 void spiral_record_focus_dwell(struct spiral_server *server, struct spiral_toplevel *tl);
-void spiral_cycle_toplevel(struct spiral_server *server);
 int spiral_window_init(struct spiral_server *server);
 void spiral_window_finish(struct spiral_server *server);
 

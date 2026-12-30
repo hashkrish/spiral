@@ -35,7 +35,7 @@ static void print_usage(const char *prog) {
            "  Shift+L                Trigger async LLM sync\n"
            "  1..9                   Quick-launch by spiral rank (keycaps opt-in)\n"
            "  Alt+G / Super+G / F9   Toggle between Home spiral and active app\n"
-           "  Alt+Tab                Cycle open applications\n"
+           "  Alt+Tab                Switch windows (hold Alt for the spiral)\n"
            "  Super+L / Ctrl+Alt+L   Lock the screen\n"
            "  Super+N                Open notifications\n"
            "  Print                  Save a screenshot\n"

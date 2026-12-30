@@ -112,7 +112,7 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | --- | --- |
 | Switch between Home and the focused window | `F9`, `Alt+G`, `Super+G`, or `Super+Space` |
 | Toggle Settings | `Ctrl+,`, `Alt+,`, or `Super+,` |
-| Cycle open windows | `Alt+Tab` |
+| Switch windows (see below) | `Alt+Tab` / `Alt+Shift+Tab` |
 | Close the focused window | `Alt+C` or `Super+C` |
 | Lock the screen | `Super+L` or `Ctrl+Alt+L` |
 | Volume, mute, mic mute | Media keys (`wpctl`; raising stops at 100%) |
@@ -123,6 +123,20 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Save a screenshot | `Print` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
 | Switch to another TTY | `Ctrl+Alt+F1`–`F12` |
+
+#### Window switcher
+
+A quick **Alt+Tab** goes back to the previous window. Keep **Alt** held to see open windows as a spiral, most recently used first: the center is the current window. Release **Alt** to switch.
+
+| While it is open | Keys and mouse |
+| --- | --- |
+| Next or previous window | `Tab` / `Shift+Tab` or `Ctrl+n` / `Ctrl+p` |
+| Move in a direction | Arrow keys (and `h` `j` `k` `l` with Vim keys on), or point with the mouse |
+| Switch now | `Enter`, `Space`, `1`–`9` or click |
+| Close the selected window | `d`, `c` or middle-click |
+| Cancel | `Esc` or click outside the spiral |
+
+From Home, Settings or a built-in app, the center is the most recent window and is selected first. The spiral shows at most 81 windows. Tiles show icons and titles, not live previews.
 
 ## Session essentials
 
@@ -154,7 +168,7 @@ Spiral provides `org.freedesktop.Notifications` on the session bus. New notifica
 - **X11 apps:** run through Xwayland, which starts on first use.
 - **Layer-shell:** on-screen keyboards, pickers and similar surfaces work. Spiral's Home covers the `background` and `bottom` layers.
 - **Multiple monitors:** Spiral's interface and app windows use the first monitor. The lock screen covers all of them.
-- **Copy, paste and drag:** drag-and-drop works within an app, and middle-click pastes selected text. To drag to another window, press **Alt+Tab** while holding the button.
+- **Copy, paste and drag:** drag-and-drop works within an app, and middle-click pastes selected text. To drag to another window, press **Alt+Tab** while holding the button. During a drag each **Tab** switches windows at once, without the spiral.
 - **Clipboard managers:** tools such as `cliphist` and `wl-clipboard` work in the background. This means any Wayland app you run can read the clipboard without being focused.
 - **Wallpaper:** built in, under **Settings → Theme → Wallpaper**.
 

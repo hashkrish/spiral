@@ -31,7 +31,9 @@ static void handle_map(struct wl_listener *listener, void *data) {
     }
 
     tl->mapped = true;
+    tl->seq = ++server->window_serial;
     wl_list_insert(&server->toplevels, &tl->link);
+    spiral_switcher_windows_changed(server, NULL);
     spiral_fit_toplevel(server, tl);
     spiral_capture_window_mapped(tl);
     if (!spiral_grant_focus(server, tl, xs->pid)) spiral_update_visibility(server);

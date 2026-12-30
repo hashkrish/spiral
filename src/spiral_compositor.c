@@ -28,14 +28,19 @@ static void safe_copy(char *dst, size_t cap, const char *src) {
     snprintf(dst, cap, "%s", src ? src : "");
 }
 
-bool spiral_app_view(const struct spiral_server *server) {
+bool spiral_client_view(const struct spiral_server *server) {
     return !server->home_visible && !server->settings_visible && !server->app_visible;
+}
+
+bool spiral_app_view(const struct spiral_server *server) {
+    return spiral_client_view(server) && !server->switcher.visible;
 }
 
 void spiral_redraw(struct spiral_server *server) {
     if (server->home_visible) server->home_dirty = true;
     if (server->settings_visible) server->settings_dirty = true;
     if (server->app_visible) server->app_dirty = true;
+    if (server->switcher.visible) server->switcher.dirty = true;
     if (server->locked) server->lock_dirty = true;
     else if (spiral_app_view(server)) return;
     if (!server->output_layout) return;
@@ -99,8 +104,7 @@ void spiral_update_visibility(struct spiral_server *server) {
     }
     struct spiral_toplevel *tl;
     wl_list_for_each(tl, &server->toplevels, link) {
-        bool show = (!server->home_visible && !server->settings_visible && !server->app_visible &&
-                     tl == server->focused && tl->mapped);
+        bool show = spiral_app_view(server) && tl == server->focused && tl->mapped;
         if (tl->scene_tree) wlr_scene_node_set_enabled(&tl->scene_tree->node, show);
     }
     wlr_scene_node_set_enabled(&server->x_popup_tree->node, spiral_app_view(server));
@@ -543,6 +547,8 @@ void spiral_render_buffers_if_dirty(struct spiral_server *server) {
                                 0, 0, out->width, out->height);
         server->app_dirty = false;
     }
+
+    spiral_switcher_render(server); /* last, so it stacks above the view it covers */
 }
 
 void spiral_adjust_priority(struct spiral_server *server, int idx, bool pin) {
@@ -880,6 +886,7 @@ int spiral_server_init(struct spiral_server *server,
 
     spiral_seat_init(server);
     spiral_power_init(server);
+    spiral_switcher_init(server);
     spiral_ime_init(server);
 
     const char *socket = wl_display_add_socket_auto(server->wl_display);
@@ -934,6 +941,7 @@ void spiral_server_destroy(struct spiral_server *server) {
     spiral_weather_finish(&server->weather);
     spiral_ui_clear_wallpaper_cache();
 
+    spiral_switcher_finish(server);
     spiral_power_finish(server);
     spiral_mediakeys_finish(server);
     spiral_gpu_finish(server);

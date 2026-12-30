@@ -70,6 +70,7 @@ add_library(spiral_core STATIC
     src/spiral_weather.c
     src/spiral_osd.c
     src/spiral_shot_path.c
+    src/spiral_switcher.c
 )
 
 target_include_directories(spiral_core PUBLIC
@@ -128,6 +129,7 @@ add_library(spiral_server OBJECT
     src/spiral_ime.c
     src/spiral_keys.c
     src/spiral_window.c
+    src/spiral_switcher_view.c
     src/spiral_output.c
     src/spiral_capture.c
     src/spiral_gpu.c

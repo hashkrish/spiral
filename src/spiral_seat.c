@@ -71,6 +71,11 @@ static void process_cursor_motion(struct spiral_server *server, uint32_t time_ms
         wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
     }
 
+    if (server->switcher.visible) {
+        spiral_switcher_motion(server);
+        return;
+    }
+
     if (server->app_visible) {
         struct spiral_app_state *app = &server->app;
         if (app->input_mode != AINPUT_NONE) return;
@@ -174,7 +179,10 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
         return;
     }
-    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) return;
+    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) {
+        spiral_switcher_cancel(server);
+        return;
+    }
 
     double sx = 0, sy = 0;
     struct wlr_surface *surface = surface_under_cursor(server, &sx, &sy);
@@ -197,6 +205,11 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     /* A release follows its press to the client even if the pointer moved off. */
     if (surface || (!pressed && server->seat->pointer_state.button_count > 0)) {
         wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
+        return;
+    }
+
+    if (server->switcher.visible) {
+        if (pressed) spiral_switcher_click(server, ev->button);
         return;
     }
 
@@ -372,9 +385,11 @@ static void handle_cursor_frame(struct wl_listener *listener, void *data) {
 static void handle_keyboard_modifiers(struct wl_listener *listener, void *data) {
     struct spiral_keyboard *kb = wl_container_of(listener, kb, modifiers);
     (void)data;
-    if (spiral_ime_modifiers(kb->server, kb->wlr_keyboard)) return;
-    wlr_seat_set_keyboard(kb->server->seat, kb->wlr_keyboard);
-    wlr_seat_keyboard_notify_modifiers(kb->server->seat, &kb->wlr_keyboard->modifiers);
+    if (!spiral_ime_modifiers(kb->server, kb->wlr_keyboard)) {
+        wlr_seat_set_keyboard(kb->server->seat, kb->wlr_keyboard);
+        wlr_seat_keyboard_notify_modifiers(kb->server->seat, &kb->wlr_keyboard->modifiers);
+    }
+    spiral_switcher_modifiers(kb->server, kb->wlr_keyboard);
 }
 
 static void handle_keyboard_key(struct wl_listener *listener, void *data) {
@@ -388,6 +403,8 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
     uint32_t mods = wlr_keyboard_get_modifiers(kb->wlr_keyboard);
 
     bool handled = false;
+    bool swallowed = spiral_switcher_unswallow_key(server, ev->keycode);
+    if (ev->state == WL_KEYBOARD_KEY_STATE_RELEASED) handled = swallowed;
     if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         server->launch_session = 0;
         note_user_activity(server);
@@ -401,8 +418,9 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
     if (spiral_mediakeys_key(server, kb, ev->keycode, ev->state == WL_KEYBOARD_KEY_STATE_PRESSED,
                              syms, nsyms)) return;
     if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        wlr_seat_set_keyboard(server->seat, kb->wlr_keyboard);
         for (int i = 0; i < nsyms; i++) {
-            if (spiral_handle_keybinding(server, mods, syms[i])) {
+            if (spiral_handle_keybinding(server, mods, ev->keycode, syms[i])) {
                 handled = true;
                 break;
             }
@@ -433,6 +451,7 @@ static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
     struct spiral_keyboard *kb = wl_container_of(listener, kb, destroy);
     (void)data;
     spiral_mediakeys_keyboard_destroyed(kb->server, kb);
+    if (kb->server->switcher.keyboard == kb->wlr_keyboard) spiral_switcher_cancel(kb->server);
     wl_list_remove(&kb->modifiers.link);
     wl_list_remove(&kb->key.link);
     wl_list_remove(&kb->destroy.link);

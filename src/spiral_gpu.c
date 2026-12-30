@@ -67,6 +67,7 @@ static void recover(void *data) {
     drop_buffer_node(&server->settings_buffer_node);
     drop_buffer_node(&server->app_buffer_node);
     drop_buffer_node(&server->lock_buffer_node);
+    drop_buffer_node(&server->switcher.node);
     spiral_toast_hide(server);
     drop_buffer_node(&server->toast_node);
 

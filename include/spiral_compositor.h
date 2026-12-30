@@ -81,6 +81,12 @@ struct spiral_toplevel {
     int widget_idx; /* -1 if unknown */
     bool mapped;
     time_t focus_start;
+    uint64_t mru; /* switcher order: last activation, 0 = never */
+    uint64_t seq;
+    /* Switcher tile, filled when first shown */
+    bool meta_done;
+    char app_name[SPIRAL_STR_SMALL];
+    char icon_path[SPIRAL_STR_LONG];
 };
 
 struct spiral_layer {
@@ -105,6 +111,23 @@ struct spiral_keyboard {
     struct wl_listener key;
     struct wl_listener destroy;
     uint8_t ime_keys[SPIRAL_KEY_BYTES]; /* presses sent to the input method */
+};
+
+/* Alt+Tab. `open` while Alt is held; `visible` once the spiral is on screen.
+ * The home/settings/app flags below are left alone, so cancel is just hiding it. */
+struct spiral_switcher {
+    bool open, visible, dirty;
+    bool drag; /* opened during drag-and-drop: windows switch at once */
+    bool active_is_keyboard;
+    int rank;
+    struct spiral_toplevel *selected;
+    struct spiral_toplevel *origin;
+    struct wlr_keyboard *keyboard;
+    struct spiral_layout layout;
+    struct wlr_scene_buffer *node;
+    struct wl_event_source *timer;
+    uint32_t swallow[16]; /* keys whose release no client should see */
+    int swallow_count;
 };
 
 struct spiral_server {
@@ -154,6 +177,9 @@ struct spiral_server {
 
     struct wl_list toplevels;
     struct spiral_toplevel *focused;
+    struct spiral_switcher switcher;
+    uint64_t focus_serial;
+    uint64_t window_serial;
 
     struct wl_event_source *refresh_timer;
     struct wl_event_source *save_timer;
@@ -267,6 +293,7 @@ void spiral_server_destroy(struct spiral_server *server);
 struct spiral_output *spiral_primary_output(struct spiral_server *server);
 void spiral_redraw(struct spiral_server *server);
 bool spiral_app_view(const struct spiral_server *server); /* a client window is shown */
+bool spiral_client_view(const struct spiral_server *server); /* same, ignoring the switcher */
 void spiral_show_app(struct spiral_server *server, enum spiral_app_kind kind);
 void spiral_focus_toplevel(struct spiral_server *server, struct spiral_toplevel *tl);
 bool spiral_grant_focus(struct spiral_server *server, struct spiral_toplevel *tl, pid_t pid);
@@ -281,6 +308,25 @@ void spiral_popup_setup(struct spiral_server *server, struct wlr_xdg_popup *popu
 void spiral_set_scene_buffer(struct spiral_server *server, struct wlr_scene_buffer **node,
                              struct wlr_scene_tree *tree, struct wlr_buffer *buf,
                              int x, int y, int w, int h);
+
+/* spiral_switcher_view.c */
+void spiral_switcher_init(struct spiral_server *server);
+void spiral_switcher_finish(struct spiral_server *server);
+void spiral_switcher_open(struct spiral_server *server, bool backward);
+void spiral_switcher_show_now(struct spiral_server *server);
+void spiral_switcher_select(struct spiral_server *server, int rank, bool keyboard);
+int spiral_switcher_count(struct spiral_server *server);
+void spiral_switcher_commit(struct spiral_server *server);
+void spiral_switcher_cancel(struct spiral_server *server);
+void spiral_switcher_close_selected(struct spiral_server *server);
+void spiral_switcher_windows_changed(struct spiral_server *server,
+                                     const struct spiral_toplevel *gone);
+void spiral_switcher_modifiers(struct spiral_server *server, struct wlr_keyboard *kb);
+void spiral_switcher_swallow_key(struct spiral_server *server, uint32_t keycode);
+bool spiral_switcher_unswallow_key(struct spiral_server *server, uint32_t keycode);
+void spiral_switcher_motion(struct spiral_server *server);
+void spiral_switcher_click(struct spiral_server *server, uint32_t button);
+void spiral_switcher_render(struct spiral_server *server);
 
 /* spiral_toast.c: a popup from Spiral itself, not stored in the inbox. */
 void spiral_toast_message(struct spiral_server *server, const char *title,

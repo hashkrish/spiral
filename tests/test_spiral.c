@@ -10,6 +10,7 @@
 #include "spiral_session.h"
 #include "spiral_settings.h"
 #include "spiral_shot_path.h"
+#include "spiral_switcher.h"
 #include "spiral_weather.h"
 #include "spiral_widgets.h"
 
@@ -1602,6 +1603,43 @@ static void test_pointer_config(void) {
     printf("test_pointer_config passed\n");
 }
 
+static void test_switcher(void) {
+    struct spiral_switcher_entry e[] = {
+        {0, 4, "new"}, {3, 1, "prev"}, {0, 3, "older-new"}, {7, 2, "current"},
+    };
+    spiral_switcher_sort(e, 4);
+    assert(!strcmp(e[0].window, "current") && !strcmp(e[1].window, "prev"));
+    assert(!strcmp(e[2].window, "older-new") && !strcmp(e[3].window, "new"));
+
+    assert(spiral_switcher_initial_rank(0, false, false) == -1);
+    assert(spiral_switcher_initial_rank(1, true, false) == -1);
+    assert(spiral_switcher_initial_rank(1, false, false) == 0); /* from Home */
+    assert(spiral_switcher_initial_rank(5, true, false) == 1);
+    assert(spiral_switcher_initial_rank(5, false, false) == 0);
+    assert(spiral_switcher_initial_rank(5, true, true) == 4);
+
+    assert(spiral_switcher_reselect(2, 4, 5) == 2); /* selection moved */
+    assert(spiral_switcher_reselect(-1, 2, 5) == 2); /* closed: same slot */
+    assert(spiral_switcher_reselect(-1, 4, 4) == 3); /* closed the last one */
+    assert(spiral_switcher_reselect(-1, 0, 0) == -1);
+
+    static struct spiral_switcher_window w[SPIRAL_MAX_CELLS + 1];
+    static struct spiral_screen_spec s;
+    snprintf(w[0].title, sizeof(w[0].title), "two\nlines");
+    snprintf(w[0].app_name, sizeof(w[0].app_name), "Editor");
+    w[0].current = true;
+    for (int i = 0; i < 40; i++) strcat(w[1].title, "\xc3\xa9");
+    spiral_switcher_build_screen(w, 3, 1, true, &s);
+    assert(s.tile_count == 3 && s.selected_rank == 1 && s.active_is_keyboard);
+    assert(!strcmp(s.tiles[0].title, "two lines") && !strcmp(s.tiles[0].subline, "Editor"));
+    assert(s.tiles[0].has_dot && !s.tiles[1].has_dot);
+    assert(!strcmp(s.tiles[2].title, "Window"));
+    size_t len = strlen(s.tiles[1].title);
+    assert(len > 0 && len % 2 == 0); /* no split UTF-8 character */
+    spiral_switcher_build_screen(w, SPIRAL_MAX_CELLS + 1, 0, false, &s);
+    assert(s.tile_count == SPIRAL_MAX_CELLS);
+}
+
 static void test_popup_place(void) {
     int x, y;
     spiral_popup_place(0, 0, 800, 600, 100, 50, 20, 200, 80, &x, &y);
@@ -1679,6 +1717,7 @@ int main(void) {
     test_weather();
     test_media_keys();
     test_power_actions();
+    test_switcher();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;
 }

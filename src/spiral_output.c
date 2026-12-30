@@ -42,6 +42,7 @@ static void outputs_changed(struct spiral_server *server) {
     spiral_arrange_outputs(server);
     spiral_lock_geometry(server);
     spiral_toast_hide(server);
+    server->switcher.dirty = true;
     server->home_dirty = true;
     server->settings_dirty = server->settings_visible;
     server->app_dirty = server->app_visible;

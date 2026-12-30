@@ -46,8 +46,16 @@ void spiral_keyboard_enter(struct spiral_server *server, struct wlr_surface *sur
     struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
     if (server->locked || !surface) return;
     if (kb) {
-        wlr_seat_keyboard_notify_enter(server->seat, surface, kb->keycodes,
-                                       kb->num_keycodes, &kb->modifiers);
+        /* Leave out keys the switcher consumed. */
+        uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
+        size_t n = 0;
+        for (size_t i = 0; i < kb->num_keycodes; i++) {
+            bool swallowed = false;
+            for (int j = 0; j < server->switcher.swallow_count; j++)
+                swallowed |= server->switcher.swallow[j] == kb->keycodes[i];
+            if (!swallowed) keys[n++] = kb->keycodes[i];
+        }
+        wlr_seat_keyboard_notify_enter(server->seat, surface, keys, n, &kb->modifiers);
     } else {
         wlr_seat_keyboard_notify_enter(server->seat, surface, NULL, 0, NULL);
     }
@@ -139,6 +147,8 @@ void spiral_focus_toplevel(struct spiral_server *server, struct spiral_toplevel 
     }
 
     server->focused = tl;
+    /* Order stays put while the switcher walks it during a drag. */
+    if (!server->switcher.open) tl->mru = ++server->focus_serial;
     server->home_visible = false;
     server->settings_visible = false;
     server->app_visible = false;
@@ -156,25 +166,9 @@ void spiral_focus_toplevel(struct spiral_server *server, struct spiral_toplevel 
     spiral_redraw(server);
 }
 
-void spiral_cycle_toplevel(struct spiral_server *server) {
-    if (wl_list_empty(&server->toplevels)) return;
-    struct wl_list *head = &server->toplevels;
-    struct wl_list *start = server->focused ? &server->focused->link : head;
-    struct wl_list *node = start;
-    do {
-        node = node->next;
-        if (node == head) continue;
-        struct spiral_toplevel *tl = wl_container_of(node, tl, link);
-        if (tl->mapped) {
-            spiral_focus_toplevel(server, tl);
-            return;
-        }
-    } while (node != start);
-}
-
 static bool grant_focus(struct spiral_server *server, struct spiral_toplevel *tl) {
     if (!server->launch_session || spiral_monotonic_seconds() >= server->launch_deadline ||
-        server->locked ||
+        server->locked || server->switcher.open ||
         server->settings_visible || server->prompt_active || server->search.active ||
         (server->app_visible && server->app.input_mode != AINPUT_NONE)) return false;
     server->launch_session = 0;
@@ -210,6 +204,7 @@ static void handle_toplevel_map(struct wl_listener *listener, void *data) {
 
     tl->mapped = true;
     spiral_capture_window_mapped(tl);
+    spiral_switcher_windows_changed(server, NULL);
     pid_t pid = 0;
     wl_client_get_credentials(wl_resource_get_client(tl->xdg_toplevel->resource), &pid, NULL, NULL);
     if (spiral_grant_focus(server, tl, pid)) return;
@@ -217,10 +212,11 @@ static void handle_toplevel_map(struct wl_listener *listener, void *data) {
 }
 
 void spiral_toplevel_unmapped(struct spiral_server *server, struct spiral_toplevel *tl) {
+    spiral_switcher_windows_changed(server, tl);
     if (server->focused == tl) {
         spiral_record_focus_dwell(server, tl);
         server->focused = NULL;
-        if (spiral_app_view(server)) spiral_show_home(server);
+        if (spiral_client_view(server)) spiral_show_home(server);
     } else {
         spiral_redraw(server);
     }
@@ -256,9 +252,15 @@ static void handle_toplevel_request_fullscreen(struct wl_listener *listener, voi
     spiral_fit_toplevel(tl->server, tl);
 }
 
+static void toplevel_meta_changed(struct spiral_toplevel *tl) {
+    tl->meta_done = false;
+    if (tl->server->switcher.visible) spiral_redraw(tl->server);
+}
+
 static void handle_toplevel_title(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, set_title);
     (void)data;
+    if (tl->server->switcher.visible) spiral_redraw(tl->server);
     spiral_capture_window_meta(tl);
 }
 
@@ -266,6 +268,7 @@ static void handle_toplevel_app_id(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, set_app_id);
     (void)data;
     spiral_capture_window_meta(tl);
+    toplevel_meta_changed(tl);
 }
 
 static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -286,6 +289,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&tl->set_title.link);
     wl_list_remove(&tl->set_app_id.link);
     wl_list_remove(&tl->link);
+    spiral_switcher_windows_changed(server, tl);
     free(tl);
 
     if (!server->focused && !server->home_visible && !server->settings_visible && !server->app_visible) {
@@ -303,6 +307,7 @@ static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
     tl->server = server;
     tl->xdg_toplevel = xdg_tl;
     tl->widget_idx = -1;
+    tl->seq = ++server->window_serial;
     tl->scene_tree = wlr_scene_xdg_surface_create(server->app_tree, xdg_tl->base);
     tl->scene_tree->node.data = tl;
     xdg_tl->base->data = tl->scene_tree;

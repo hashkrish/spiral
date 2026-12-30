@@ -38,6 +38,7 @@ void spiral_lock(struct spiral_server *server) {
     server->locked = true;
     server->awake_since = time(NULL);
     spiral_mediakeys_stop(server);
+    spiral_switcher_cancel(server);
     server->lock_failed = false;
     wipe_password(server);
     server->launch_session = 0;
