@@ -61,6 +61,7 @@ add_library(spiral_core STATIC
     src/spiral_config.c
     src/spiral_widgets.c
     src/spiral_learner.c
+    src/spiral_actions.c
     src/spiral_db.c
     src/spiral_llm.c
     src/spiral_settings.c
@@ -128,6 +129,7 @@ add_library(spiral_server OBJECT
     src/spiral_pointer.c
     src/spiral_ime.c
     src/spiral_keys.c
+    src/spiral_sub.c
     src/spiral_window.c
     src/spiral_switcher_view.c
     src/spiral_output.c

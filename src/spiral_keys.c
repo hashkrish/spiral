@@ -225,6 +225,31 @@ static void handle_prompt_key(struct spiral_server *server, xkb_keysym_t sym) {
     }
 }
 
+static void handle_sub_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
+    bool plain = !(mods & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_LOGO));
+    int count = spiral_sub_count(server);
+    int next = server->sub_rank;
+    if (handle_spiral_nav_key(&server->layout, count, server->sub_rank, &server->pending_g,
+                              mods, sym, server->cfg.vim_keys, &next)) {
+        if (next != server->sub_rank) {
+            server->sub_rank = next;
+            server->active_is_keyboard = true;
+        }
+    } else if (sym == XKB_KEY_Escape || sym == XKB_KEY_BackSpace ||
+               (server->home_view == HOME_WHY && plain && sym == XKB_KEY_i)) {
+        spiral_sub_close(server);
+    } else if (sym == XKB_KEY_Home) {
+        server->sub_rank = 0;
+        server->active_is_keyboard = false;
+    } else if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
+               (plain && sym == XKB_KEY_space)) {
+        /* No 1-9 here: a key meant for a Home tile must not confirm an action. */
+        spiral_sub_activate(server, server->sub_rank);
+        return;
+    }
+    spiral_redraw(server);
+}
+
 static void handle_settings_key(struct spiral_server *server, uint32_t mods, xkb_keysym_t sym) {
     bool ctrl = (mods & WLR_MODIFIER_CTRL) != 0;
     struct spiral_settings *st = &server->settings;
@@ -651,6 +676,10 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, uint3
 
     /* Home-local shortcuts */
     if (server->home_visible) {
+        if (server->home_view != HOME_TILES) {
+            handle_sub_key(server, mods, sym);
+            return true;
+        }
         if (server->search.active) {
             handle_search_key(server, mods, sym);
             return true;
@@ -706,6 +735,10 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, uint3
         }
         if (rank < 0 || rank >= count) return false;
         int idx = server->learner.ordered_indices[rank];
+        if (!ctrl && !alt && !super && sym == XKB_KEY_i) {
+            spiral_why_open(server, idx);
+            return true;
+        }
         if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter ||
             (!ctrl && !alt && !super && sym == XKB_KEY_space)) {
             if (rank == 0 && server->prompt_feedback[0]) spiral_set_prompt(server, true);

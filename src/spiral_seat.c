@@ -118,6 +118,17 @@ static void process_cursor_motion(struct spiral_server *server, uint32_t time_ms
     if (server->home_visible) {
         double x = server->cursor->x, y = server->cursor->y;
         if (server->prompt_active) return;
+        if (server->home_view != HOME_TILES) {
+            int sub = spiral_hit_test(&server->layout, x, y);
+            if (sub >= spiral_sub_count(server)) sub = -1;
+            if (sub >= 0 && (sub != server->sub_rank || server->active_is_keyboard)) {
+                server->sub_rank = sub;
+                server->active_is_keyboard = false;
+                spiral_redraw(server);
+            }
+            wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, sub > 0 ? "pointer" : "default");
+            return;
+        }
         int rank = spiral_hit_test(&server->layout, x, y);
         if (rank >= spiral_visible_count(server)) rank = -1;
         if (rank >= 0 && (rank != server->selected_rank || server->active_is_keyboard))
@@ -321,6 +332,16 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         if (ev->state != WL_POINTER_BUTTON_STATE_PRESSED) return;
         double x = server->cursor->x, y = server->cursor->y;
         int rank = spiral_hit_test(&server->layout, x, y);
+        if (server->home_view != HOME_TILES) {
+            if (ev->button != BTN_LEFT) return;
+            if (rank < 0 || rank >= spiral_sub_count(server)) {
+                spiral_sub_close(server);
+                spiral_redraw(server);
+            } else {
+                spiral_sub_activate(server, rank);
+            }
+            return;
+        }
         if (server->prompt_active) {
             if (ev->button == BTN_LEFT) {
                 if (rank == 0) spiral_apply_prompt(server);

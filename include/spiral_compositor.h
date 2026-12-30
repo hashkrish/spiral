@@ -1,6 +1,7 @@
 #ifndef SPIRAL_COMPOSITOR_H
 #define SPIRAL_COMPOSITOR_H
 
+#include "spiral_actions.h"
 #include "spiral_apps.h"
 #include "spiral_config.h"
 #include "spiral_layout.h"
@@ -111,6 +112,12 @@ struct spiral_keyboard {
     struct wl_listener key;
     struct wl_listener destroy;
     uint8_t ime_keys[SPIRAL_KEY_BYTES]; /* presses sent to the input method */
+};
+
+enum spiral_home_view {
+    HOME_TILES = 0,
+    HOME_WHY,     /* "Why here" sub-spiral */
+    HOME_CONFIRM  /* AI actions waiting for the user */
 };
 
 /* Alt+Tab. `open` while Alt is held; `visible` once the spiral is on screen.
@@ -274,6 +281,17 @@ struct spiral_server {
     size_t prompt_len;
     uint64_t prompt_response_id;
     char prompt_feedback[SPIRAL_STR_LONG];
+
+    enum spiral_home_view home_view;
+    int sub_rank;
+    int why_widget_idx;
+    struct spiral_reason why_reasons[SPIRAL_MAX_REASONS];
+    size_t why_reason_count;
+    struct spiral_action actions[SPIRAL_MAX_ACTIONS];
+    size_t action_count;
+    char actions_summary[SPIRAL_STR_LONG];
+    uint64_t actions_prompt_id; /* 0 = a reply may no longer offer actions */
+    int64_t actions_armed_ms;
 
     const char *startup_cmd;
     char socket_name[64];

@@ -1685,6 +1685,10 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
         cfg->screen_off_min = (int)v;
         break;
     }
+    /* Not typed in Settings; confirmed AI actions set them through here. */
+    case SET_GEN_SHOW_NUMBERS: cfg->show_numbers = !strcmp(val, "true"); break;
+    case SET_GEN_VIM_KEYS:     cfg->vim_keys = !strcmp(val, "true"); break;
+    case SET_THEME_CELL_SHAPE: cfg->theme.cell_shape = spiral_cell_shape_from_str(val); break;
     case SET_GEN_FONT_FAMILY:        safe_copy(cfg->font_family, sizeof(cfg->font_family), val); break;
     case SET_GEN_WEATHER_LOCATION:   safe_copy(cfg->weather_location, sizeof(cfg->weather_location), val); break;
     case SET_GEN_NOTES_PATH:         safe_copy(cfg->notes_path, sizeof(cfg->notes_path), val); break;

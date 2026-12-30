@@ -485,10 +485,12 @@ static int cmp_widget_rank(const void *a, const void *b) {
     return 0;
 }
 
-void spiral_learner_rank(struct spiral_learner *l,
-                         const struct spiral_config *cfg,
-                         const struct spiral_widget_store *widgets,
-                         time_t now) {
+bool spiral_learner_score(const struct spiral_learner *l, const struct spiral_config *cfg,
+                          const struct spiral_widget_store *widgets, size_t idx,
+                          time_t now, struct spiral_score *out) {
+    if (!l || !cfg || !out || idx >= l->count || idx >= cfg->widget_count) return false;
+    memset(out, 0, sizeof(*out));
+    const struct spiral_widget_stats *st = &l->stats[idx];
     struct tm tm_now;
     localtime_r(&now, &tm_now);
     int hour = tm_now.tm_hour;
@@ -508,86 +510,180 @@ void spiral_learner_rank(struct spiral_learner *l,
         }
     }
 
+    double prior = prior_for_kind(cfg->widgets[idx].kind, hour);
+    double urgency = widgets ? widgets->data[idx].urgency : 0.25;
+
+    double hour_sum = 0.0;
+    for (int h = 0; h < 24; h++) hour_sum += st->hour_hist[h];
+    double tod_affinity = hour_sum > 0.0 ? (st->hour_hist[hour] / (hour_sum + 1.0)) : 0.0;
+
+    double dow_sum = 0.0;
+    for (int d = 0; d < 7; d++) dow_sum += st->dow_hist[d];
+    double dow_affinity = dow_sum > 0.0 ? (st->dow_hist[wday] / (dow_sum + 1.0)) : 0.0;
+
+    double trans_affinity = 0.0;
+    if (trans_total_from_prev > 0.0 && l->last_active_id[0]) {
+        for (size_t t = 0; t < l->transition_count; t++) {
+            if (strcmp(l->transitions[t].from_id, l->last_active_id) == 0 &&
+                strcmp(l->transitions[t].to_id, st->id) == 0) {
+                trans_affinity = (double)l->transitions[t].count / (trans_total_from_prev + 1.0);
+                break;
+            }
+        }
+    }
+
+    double recency = 0.0;
+    if (st->last_used > 0 && now >= st->last_used) {
+        double age_min = (double)(now - st->last_used) / 60.0;
+        recency = exp(-age_min / 180.0);
+    }
+
+    double *part = out->part;
+    part[SCORE_BASE] = 0.25 * prior;
+    part[SCORE_CONDITIONS] = 0.22 * urgency;
+    part[SCORE_HABIT] = 0.15 * st->ema_interest;
+    part[SCORE_HOUR] = 0.10 * tod_affinity;
+    part[SCORE_WEEKDAY] = 0.04 * dow_affinity;
+    part[SCORE_SEQUENCE] = 0.08 * trans_affinity;
+    part[SCORE_RECENCY] = 0.08 * recency;
+    part[SCORE_DWELL] = 0.08 * (log1p(st->total_dwell_sec) / log1p(3600.0));
+    part[SCORE_EXPLORE] = 0.06 * sqrt(log(total_clicks + 1.0) / (double)(st->clicks + 1));
+    part[SCORE_PROMPT] = l->keyword_boost[idx];
+    part[SCORE_DISMISS] = -fmin(0.35, 0.08 * log1p((double)st->dismisses));
+
+    double raw = 0.0;
+    for (int k = 0; k <= SCORE_DISMISS; k++) raw += part[k];
+    double local = raw;
+    if (local > 1.3) local = 1.3;
+    if (local < 0.0) local = 0.0;
+    /* Keep the parts adding up after the clamp. */
+    if (local != raw) {
+        for (int k = 0; k <= SCORE_DISMISS; k++) part[k] *= local / raw;
+    }
+
+    double blended = local;
+    if (st->has_llm_score && cfg->llm.provider != LLM_PROVIDER_NONE) {
+        double w = cfg->llm.blend_weight;
+        blended = (1.0 - w) * local + w * st->llm_score;
+        for (int k = 0; k <= SCORE_DISMISS; k++) part[k] *= 1.0 - w;
+        part[SCORE_MODEL] = w * st->llm_score;
+        out->model = st->llm_score;
+        out->model_used = true;
+    }
+
+    if (st->pinned == 1) part[SCORE_PIN] = 1.0;
+    else if (st->pinned == -1) part[SCORE_PIN] = -0.75;
+    blended += part[SCORE_PIN];
+
+    out->local = local;
+    out->final = blended;
+    out->urgency = urgency;
+    out->sequence = trans_affinity;
+    return true;
+}
+
+static const char *condition_phrase(enum spiral_widget_kind kind,
+                                    const struct spiral_widget_store *widgets) {
+    int battery = widgets ? widgets->sys.battery_pct : -1;
+    switch (kind) {
+    case WIDGET_SYSTEM:
+        return battery >= 0 && battery <= 20 && !widgets->sys.battery_charging
+                   ? "Battery is low" : "CPU or memory is busy";
+    case WIDGET_NETWORK: return "The network is offline";
+    case WIDGET_NOTIFICATIONS: return "Notifications are waiting";
+    case WIDGET_NOTES: return "Tasks are waiting";
+    case WIDGET_MEDIA: return "Something is playing";
+    case WIDGET_CLOCK: return "It is early in the day";
+    default: return "Needs attention now";
+    }
+}
+
+size_t spiral_learner_explain(const struct spiral_score *score, const struct spiral_config *cfg,
+                              const struct spiral_widget_store *widgets, size_t idx,
+                              struct spiral_reason *out, size_t max) {
+    if (!score || !cfg || !out || idx >= cfg->widget_count) return 0;
+    struct spiral_reason all[SCORE_TERMS];
+    size_t n = 0;
+    double base = score->part[SCORE_BASE];
+    /* Ordinary conditions are part of every tile's starting weight. */
+    bool notable = score->urgency >= 0.5;
+    if (!notable) base += score->part[SCORE_CONDITIONS];
+
+    for (int k = 0; k < SCORE_TERMS; k++) {
+        double v = k == SCORE_BASE ? base : score->part[k];
+        const char *text = NULL;
+        switch ((enum spiral_score_term)k) {
+        case SCORE_BASE: text = "Default for this time of day"; break;
+        case SCORE_CONDITIONS:
+            if (notable) text = condition_phrase(cfg->widgets[idx].kind, widgets);
+            break;
+        case SCORE_HABIT: text = "You use it often lately"; break;
+        case SCORE_HOUR: text = "Used often around this time"; break;
+        case SCORE_WEEKDAY: text = "Used often on this weekday"; break;
+        case SCORE_SEQUENCE: text = "Often follows your last one"; break;
+        case SCORE_RECENCY: text = "You used it recently"; break;
+        case SCORE_DWELL: text = "You spend time in it"; break;
+        case SCORE_EXPLORE: text = "Not tried much yet"; break;
+        case SCORE_PROMPT: text = "Matches your prompt"; break;
+        case SCORE_DISMISS: text = "You dismissed it before"; break;
+        case SCORE_MODEL:
+            if (!score->model_used) break;
+            if (score->model >= score->local) {
+                text = "Suggested by the model";
+            } else {
+                /* Its effect is what blending took away from the local score. */
+                v = cfg->llm.blend_weight * (score->model - score->local);
+                text = "The model ranks it lower";
+            }
+            break;
+        case SCORE_PIN: text = v > 0 ? "You pinned it" : "You moved it outward"; break;
+        default: break;
+        }
+        if (!text || fabs(v) < 0.015) continue;
+        struct spiral_reason r = {.term = (enum spiral_score_term)k, .value = v};
+        safe_copy(r.text, sizeof(r.text), text);
+        size_t at = n++;
+        while (at > 0 && fabs(all[at - 1].value) < fabs(v)) {
+            all[at] = all[at - 1];
+            at--;
+        }
+        all[at] = r;
+    }
+
+    if (n > max) n = max;
+    double total = 0.0;
+    for (size_t i = 0; i < n; i++) total += fabs(all[i].value);
+    for (size_t i = 0; i < n; i++) {
+        out[i] = all[i];
+        out[i].share = total > 0.0 ? fabs(all[i].value) / total : 0.0;
+    }
+    return n;
+}
+
+void spiral_learner_rank(struct spiral_learner *l,
+                         const struct spiral_config *cfg,
+                         const struct spiral_widget_store *widgets,
+                         time_t now) {
     int count = 0;
     for (size_t i = 0; i < cfg->widget_count && i < l->count; i++) {
         if (!cfg->widgets[i].enabled) continue;
         struct spiral_widget_stats *st = &l->stats[i];
+        struct spiral_score s;
+        if (!spiral_learner_score(l, cfg, widgets, i, now, &s)) continue;
+        st->local_score = s.local;
 
-        double prior = prior_for_kind(cfg->widgets[i].kind, hour);
-        double urgency = widgets ? widgets->data[i].urgency : 0.25;
+        const char *reason;
+        if (st->pinned == 1) reason = "Pinned";
+        else if (st->pinned == -1) reason = "Demoted";
+        else if (s.urgency >= 0.75) reason = "Urgent";
+        else if (l->keyword_boost[i] >= 0.2) reason = "Prompt match";
+        else if (s.sequence >= 0.40) reason = "Follow-up";
+        else if (s.model_used) reason = "Hybrid";
+        else if (st->clicks > 0) reason = "Learned";
+        else reason = "Time prior";
+        safe_copy(st->reason, sizeof(st->reason), reason);
 
-        double hour_sum = 0.0;
-        for (int h = 0; h < 24; h++) hour_sum += st->hour_hist[h];
-        double tod_affinity = hour_sum > 0.0 ? (st->hour_hist[hour] / (hour_sum + 1.0)) : 0.0;
-
-        double dow_sum = 0.0;
-        for (int d = 0; d < 7; d++) dow_sum += st->dow_hist[d];
-        double dow_affinity = dow_sum > 0.0 ? (st->dow_hist[wday] / (dow_sum + 1.0)) : 0.0;
-
-        double trans_affinity = 0.0;
-        if (trans_total_from_prev > 0.0 && l->last_active_id[0]) {
-            for (size_t t = 0; t < l->transition_count; t++) {
-                if (strcmp(l->transitions[t].from_id, l->last_active_id) == 0 &&
-                    strcmp(l->transitions[t].to_id, st->id) == 0) {
-                    trans_affinity = (double)l->transitions[t].count / (trans_total_from_prev + 1.0);
-                    break;
-                }
-            }
-        }
-
-        double recency = 0.0;
-        if (st->last_used > 0 && now >= st->last_used) {
-            double age_min = (double)(now - st->last_used) / 60.0;
-            recency = exp(-age_min / 180.0);
-        }
-
-        double dwell_norm = log1p(st->total_dwell_sec) / log1p(3600.0);
-        double explore = 0.06 * sqrt(log(total_clicks + 1.0) / (double)(st->clicks + 1));
-        double dismiss_penalty = fmin(0.35, 0.08 * log1p((double)st->dismisses));
-
-        double local = 0.25 * prior +
-                       0.22 * urgency +
-                       0.15 * st->ema_interest +
-                       0.10 * tod_affinity +
-                       0.04 * dow_affinity +
-                       0.08 * trans_affinity +
-                       0.08 * recency +
-                       0.08 * dwell_norm +
-                       explore +
-                       l->keyword_boost[i] -
-                       dismiss_penalty;
-
-        if (local > 1.3) local = 1.3;
-        if (local < 0.0) local = 0.0;
-        st->local_score = local;
-
-        double blended = local;
-        if (st->has_llm_score && cfg->llm.provider != LLM_PROVIDER_NONE) {
-            double w = cfg->llm.blend_weight;
-            blended = (1.0 - w) * local + w * st->llm_score;
-        }
-
-        if (st->pinned == 1) {
-            blended += 1.0;
-            safe_copy(st->reason, sizeof(st->reason), "Pinned");
-        } else if (st->pinned == -1) {
-            blended -= 0.75;
-            safe_copy(st->reason, sizeof(st->reason), "Demoted");
-        } else if (urgency >= 0.75) {
-            safe_copy(st->reason, sizeof(st->reason), "Urgent");
-        } else if (l->keyword_boost[i] >= 0.2) {
-            safe_copy(st->reason, sizeof(st->reason), "Prompt match");
-        } else if (trans_affinity >= 0.40) {
-            safe_copy(st->reason, sizeof(st->reason), "Follow-up");
-        } else if (st->has_llm_score && cfg->llm.provider != LLM_PROVIDER_NONE) {
-            safe_copy(st->reason, sizeof(st->reason), "Hybrid");
-        } else if (st->clicks > 0) {
-            safe_copy(st->reason, sizeof(st->reason), "Learned");
-        } else {
-            safe_copy(st->reason, sizeof(st->reason), "Time prior");
-        }
-
-        st->final_score = blended;
+        st->final_score = s.final;
         l->ordered_indices[count++] = (int)i;
     }
 

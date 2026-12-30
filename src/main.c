@@ -27,6 +27,7 @@ static void print_usage(const char *prog) {
            "  Home / Esc             Return to the center (Esc cancels input)\n"
            "  Click / Enter / Space  Open or focus widget's application\n"
            "  Right click / P        Pin or unpin a widget\n"
+           "  I                      Why is this tile here?\n"
            "  Middle click / D       Demote or restore a widget\n"
            "  + / -  or  [ / ]       Increase/decrease max visible cells\n"
            "  /                      Universal search (widgets, apps, settings, notes, files)\n"

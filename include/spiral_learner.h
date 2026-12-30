@@ -146,6 +146,40 @@ void spiral_learner_apply_llm(struct spiral_learner *l, const struct spiral_conf
                               const char *hints[], size_t n,
                               const char *insight);
 
+/* Every term of a widget's score. spiral_learner_rank() ranks by the value
+ * spiral_learner_score() returns, so an explanation cannot drift from the order. */
+enum spiral_score_term {
+    SCORE_BASE = 0, SCORE_CONDITIONS, SCORE_HABIT, SCORE_HOUR, SCORE_WEEKDAY,
+    SCORE_SEQUENCE, SCORE_RECENCY, SCORE_DWELL, SCORE_EXPLORE, SCORE_PROMPT,
+    SCORE_DISMISS, SCORE_MODEL, SCORE_PIN, SCORE_TERMS
+};
+
+struct spiral_score {
+    double part[SCORE_TERMS]; /* Contributions; they add up to final */
+    double local;             /* Clamped local score */
+    double final;
+    double urgency;
+    double sequence;          /* Share of follow-ups from the last widget */
+    double model;             /* Model score, when model_used */
+    bool model_used;
+};
+
+#define SPIRAL_MAX_REASONS 7
+struct spiral_reason {
+    enum spiral_score_term term;
+    double value; /* Signed contribution */
+    double share; /* 0..1 of all listed reasons */
+    char text[64];
+};
+
+bool spiral_learner_score(const struct spiral_learner *l, const struct spiral_config *cfg,
+                          const struct spiral_widget_store *widgets, size_t idx,
+                          time_t now, struct spiral_score *out);
+/* Meaningful reasons as short phrases, strongest first. */
+size_t spiral_learner_explain(const struct spiral_score *score, const struct spiral_config *cfg,
+                              const struct spiral_widget_store *widgets, size_t idx,
+                              struct spiral_reason *out, size_t max);
+
 /* Recompute scores & ordered_indices (0 = center highest priority). */
 void spiral_learner_rank(struct spiral_learner *l,
                          const struct spiral_config *cfg,

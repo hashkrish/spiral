@@ -75,6 +75,8 @@ void spiral_select_rank(struct spiral_server *server, int rank, bool keyboard) {
 }
 
 void spiral_clear_prompt_feedback(struct spiral_server *server) {
+    server->actions_prompt_id = 0;
+    spiral_sub_close(server);
     server->prompt_response_id = 0;
     server->prompt_feedback[0] = '\0';
 }
@@ -92,6 +94,10 @@ void spiral_set_prompt(struct spiral_server *server, bool active) {
 }
 
 void spiral_update_visibility(struct spiral_server *server) {
+    if (!server->home_visible) {
+        server->actions_prompt_id = 0;
+        spiral_sub_close(server);
+    }
     if (server->home_buffer_node) {
         wlr_scene_node_set_enabled(&server->home_buffer_node->node,
                                    server->home_visible && !server->settings_visible && !server->app_visible);
@@ -146,6 +152,8 @@ void spiral_show_home(struct spiral_server *server) {
     server->home_visible = true;
     server->pending_g = false;
     spiral_search_close(&server->search);
+    server->actions_prompt_id = 0;
+    spiral_sub_close(server);
     spiral_select_rank(server, 0, false);
     wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
     spiral_restore_keyboard_focus(server);
@@ -319,6 +327,11 @@ void spiral_apply_app_result(struct spiral_server *server, struct spiral_app_res
     spiral_redraw(server);
 }
 
+void spiral_launch_app(struct spiral_server *server, const char *exec) {
+    server->auto_add_dirty = true;
+    spawn_command(server, exec, LAUNCH_ARGV, -1);
+}
+
 /* Widget indices shift when the file adds, removes or reorders widgets. */
 static int remap_widget(const struct spiral_config *from, const struct spiral_config *to, int idx) {
     if (idx < 0 || (size_t)idx >= from->widget_count) return -1;
@@ -489,7 +502,9 @@ void spiral_render_buffers_if_dirty(struct spiral_server *server) {
 
     if (server->home_dirty && server->home_visible) {
         struct wlr_buffer *buf = NULL;
-        if (server->search.active) {
+        if (server->home_view != HOME_TILES) {
+            buf = spiral_sub_render(server, out->width, out->height);
+        } else if (server->search.active) {
             spiral_search_compute_layout(&server->search, &server->cfg, out->width, out->height);
             server->layout = server->search.layout;
             struct spiral_screen_spec screen;
@@ -577,6 +592,7 @@ void spiral_apply_prompt(struct spiral_server *server) {
     spiral_set_prompt(server, false);
     spiral_select_rank(server, 0, false);
     spiral_refresh_and_rank(server);
+    server->actions_prompt_id = server->prompt_response_id;
 }
 
 void spiral_activate_search_rank(struct spiral_server *server, int rank) {
@@ -712,6 +728,7 @@ static int handle_refresh_timer(void *data) {
             }
             spiral_learner_apply_llm(&server->learner, &server->cfg,
                                      ids, res.scores, hints, res.count, res.insight);
+            spiral_actions_offer(server, &res);
         }
         server->home_dirty = true;
     }
@@ -756,7 +773,8 @@ static int handle_refresh_timer(void *data) {
 
     if (server->home_visible) {
         /* Keep the current target steady during navigation and editing. */
-        if (server->active_is_keyboard || server->pointer_on_cell ||
+        if (server->home_view != HOME_TILES ||
+            server->active_is_keyboard || server->pointer_on_cell ||
             server->selected_rank != 0 || server->prompt_active) {
             spiral_refresh_widgets(server);
         } else {

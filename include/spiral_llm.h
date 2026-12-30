@@ -1,6 +1,7 @@
 #ifndef SPIRAL_LLM_H
 #define SPIRAL_LLM_H
 
+#include "spiral_actions.h"
 #include "spiral_config.h"
 #include "spiral_learner.h"
 #include "spiral_widgets.h"
@@ -11,8 +12,8 @@
 
 struct spiral_llm_request {
     uint64_t prompt_id;
-    char system_prompt[1024];
-    char user_prompt[4096];
+    char system_prompt[2048];
+    char user_prompt[8192];
     char widget_ids[SPIRAL_MAX_WIDGETS][SPIRAL_STR_SMALL];
     size_t widget_count;
 };
@@ -28,6 +29,9 @@ struct spiral_llm_response {
     double scores[SPIRAL_MAX_WIDGETS];
     char hints[SPIRAL_MAX_WIDGETS][SPIRAL_STR_MED];
     size_t count;
+    /* Unvalidated; only ever set for a user prompt's response. */
+    struct spiral_action_proposal actions[SPIRAL_MAX_ACTIONS];
+    size_t action_count;
 };
 
 struct spiral_llm_client {

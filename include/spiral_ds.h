@@ -85,6 +85,8 @@ struct spiral_tile_spec {
     bool is_alert;           /* Tint icon & border with warn_hex */
     bool is_danger;          /* Destructive action tile (warn_hex) */
     bool muted;              /* Lower visual emphasis (disabled / read-only) */
+    bool wrap_title;         /* Show the whole title over several lines; no subline */
+    const char *long_title;  /* Replaces title when wrapping; outlives the screen */
     char thumb_path[SPIRAL_STR_LONG]; /* Optional image/video path for cover-fit thumbnail */
     char icon_path[SPIRAL_STR_LONG];  /* Optional app icon (PNG/SVG/XPM) drawn aspect-preserved */
     char preview_text[192];           /* Optional opening text snippet for readable files */

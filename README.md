@@ -101,6 +101,7 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | --- | --- |
 | Pin or unpin a widget | `p` or right-click |
 | Demote or restore a widget | `d` or middle-click |
+| Show why the selected tile ranks where it does | `i` (`i` or `Esc` to return) |
 | Raise or lower the tile limit (9, 25, 49, 81) | `+` / `-` or `]` / `[` |
 | Open Settings | `,` |
 | Enter a ranking prompt | `?` or click **Spiral AI** |
@@ -212,6 +213,10 @@ Spiral includes thirteen widgets and shows up to nine by default. Press **+** on
 | **Weather** | View the weather for a place you name, or write the weather note yourself. |
 | **Settings** | Adjust layout, theme, widgets, and model settings. |
 | **Spiral AI** | Describe what you want to do to influence tile priorities. |
+
+### Why here
+
+Select a tile on Home and press **i**. The center shows the widget and its rank; each surrounding tile is one reason, strongest first, such as “Used often around this time” or “You pinned it”. The bar is that reason's share of the listed reasons. Reasons shown in the warning color count against the tile.
 
 ## Configuration
 
@@ -332,7 +337,17 @@ sync_interval_sec = 0
 
 Set `provider = none` to disable model requests. A positive sync interval enables a request at startup and recurring requests at that interval in seconds. **Existing configurations keep their provider and interval.** Check both when upgrading.
 
-Requests include the model, local time, CPU, memory and battery levels, widget IDs, usage statistics and transition counts. Widget IDs can identify apps. Pressing **?** and submitting a prompt also sends that prompt. Window titles, search history, note text, previous prompts, IP addresses, media titles and weather text stay local.
+### Actions you confirm
+
+When you submit a prompt with **?**, the model can also propose up to three actions: open an enabled widget, launch an installed app, or change one of these settings: `max_cells`, `cell_size`, `cell_gap`, `cell_shrink`, `show_numbers`, `vim_keys`, `scale`, `cell_shape`, `opacity`, `blur` and `accent`. Spiral checks every proposal against your configuration and installed apps and discards the rest. It never takes a command from the model, and these actions cannot change widget commands, model or endpoint settings, or screen locking.
+
+Nothing runs by itself. A confirmation spiral lists what each action will do, in Spiral's own words. Press **Enter** or click a tile to run that one action; the others are dropped. **Esc**, **Cancel** or a click outside drops them all. Number keys do nothing there, and activation is ignored for half a second after it appears. A reply that arrives after you left Home, started another prompt or locked the screen offers no actions, and neither do background refreshes. Changed settings are saved like changes made in Settings.
+
+With a prompt, Spiral also sends the names, current values and allowed ranges of the settings above, the IDs of enabled widgets, and at most eight installed apps (desktop ID and name) whose names match words in your prompt.
+
+### What is sent
+
+Requests include the model, local time, CPU, memory and battery levels, widget IDs, usage statistics and transition counts. Widget IDs can identify apps. Pressing **?** and submitting a prompt also sends that prompt. Apart from the app names described above, window titles, search history, note text, previous prompts, IP addresses, media titles and weather text stay local.
 
 Remote endpoints require HTTPS. HTTP is allowed for `localhost`, `127.0.0.1` and `[::1]`. Changing the endpoint in Settings clears the saved bearer token. Responses over 1 MiB are rejected.
 

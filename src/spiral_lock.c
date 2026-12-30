@@ -1,5 +1,5 @@
 #define _GNU_SOURCE
-#include "spiral_compositor.h"
+#include "spiral_internal.h"
 #include "spiral_capture.h"
 #include "spiral_render.h"
 
@@ -48,6 +48,8 @@ void spiral_lock(struct spiral_server *server) {
         server->prompt_buf[0] = '\0';
         server->prompt_len = 0;
     }
+    server->actions_prompt_id = 0;
+    spiral_sub_close(server);
     spiral_toast_hide(server);
     spiral_capture_drop_windows(server);
     spiral_ime_lock(server);

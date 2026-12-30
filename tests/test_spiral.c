@@ -6,6 +6,8 @@
 #include "spiral_llm.h"
 #include "spiral_notify.h"
 #include "spiral_learner.h"
+#include "spiral_actions.h"
+#include <json-c/json.h>
 #include "spiral_search.h"
 #include "spiral_session.h"
 #include "spiral_settings.h"
@@ -1503,6 +1505,191 @@ static void test_session_export(void) {
     printf("test_session_export passed\n");
 }
 
+static void test_score_breakdown(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    static struct spiral_learner l;
+    static struct spiral_widget_store w;
+    memset(&w, 0, sizeof(w));
+    w.sys.battery_pct = 10;
+    spiral_learner_init(&l, &cfg);
+    time_t now = time(NULL);
+    size_t sys = 0;
+    while (cfg.widgets[sys].kind != WIDGET_SYSTEM) sys++;
+    for (size_t i = 0; i < cfg.widget_count; i++) w.data[i].urgency = 0.25;
+    w.data[sys].urgency = 0.95;
+    for (int i = 0; i < 6; i++) spiral_learner_record_click(&l, sys, now);
+    spiral_learner_toggle_pin(&l, sys, now);
+    cfg.llm.provider = LLM_PROVIDER_OLLAMA;
+    const char *ids[] = {cfg.widgets[sys].id};
+    double scores[] = {0.99};
+    const char *hints[] = {""};
+    spiral_learner_apply_llm(&l, &cfg, ids, scores, hints, 1, "");
+    spiral_learner_rank(&l, &cfg, &w, now);
+
+    for (size_t i = 0; i < cfg.widget_count; i++) {
+        if (!cfg.widgets[i].enabled) continue;
+        struct spiral_score sc;
+        assert(spiral_learner_score(&l, &cfg, &w, i, now, &sc));
+        double sum = 0.0;
+        for (int k = 0; k < SCORE_TERMS; k++) sum += sc.part[k];
+        assert(fabs(sum - sc.final) < 1e-9);
+        assert(sc.final == l.stats[i].final_score);
+    }
+
+    struct spiral_score sc;
+    struct spiral_reason r[SPIRAL_MAX_REASONS];
+    spiral_learner_score(&l, &cfg, &w, sys, now, &sc);
+    size_t n = spiral_learner_explain(&sc, &cfg, &w, sys, r, SPIRAL_MAX_REASONS);
+    assert(n > 2 && !strcmp(r[0].text, "You pinned it"));
+    double share = 0.0;
+    bool low = false, model = false;
+    for (size_t i = 0; i < n; i++) {
+        share += r[i].share;
+        low |= !strcmp(r[i].text, "Battery is low");
+        model |= !strcmp(r[i].text, "Suggested by the model");
+        if (i) assert(fabs(r[i - 1].value) >= fabs(r[i].value));
+    }
+    assert(low && model && fabs(share - 1.0) < 1e-9);
+
+    spiral_learner_toggle_pin(&l, sys, now);
+    spiral_learner_demote(&l, sys, now);
+    scores[0] = 0.0;
+    spiral_learner_apply_llm(&l, &cfg, ids, scores, hints, 1, "");
+    spiral_learner_score(&l, &cfg, &w, sys, now, &sc);
+    n = spiral_learner_explain(&sc, &cfg, &w, sys, r, SPIRAL_MAX_REASONS);
+    bool out_pin = false, lower = false;
+    for (size_t i = 0; i < n; i++) {
+        out_pin |= !strcmp(r[i].text, "You moved it outward") && r[i].value < 0;
+        lower |= !strcmp(r[i].text, "The model ranks it lower") && r[i].value < 0;
+    }
+    assert(out_pin && lower);
+    assert(!spiral_learner_score(&l, &cfg, &w, cfg.widget_count, now, &sc));
+
+    static struct spiral_screen_spec screen;
+    spiral_why_build_screen(&cfg, (int)sys, 2, 9, r, n, &screen);
+    assert(screen.tile_count == (int)n + 1);
+    assert(!strcmp(screen.tiles[0].subline, "Rank 3 of 9"));
+    assert(screen.tiles[1].meter > 0.0 && screen.tiles[1].wrap_title);
+    printf("PASS: test_score_breakdown\n");
+}
+
+static size_t parse_actions(const char *json, struct spiral_action_proposal *out) {
+    struct json_object *j = json_tokener_parse(json);
+    size_t n = spiral_actions_parse(j, out, SPIRAL_MAX_ACTIONS);
+    if (j) json_object_put(j);
+    return n;
+}
+
+static void test_ai_actions(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    struct spiral_desktop_entry apps[2] = {
+        {.desktop_id = "org.mozilla.firefox", .name = "Firefox Web Browser", .exec = "firefox"},
+        {.desktop_id = "evil", .name = "Line\nBreak\xe2\x80\xae", .exec = "evil --x"},
+    };
+    struct spiral_action_proposal p[SPIRAL_MAX_ACTIONS];
+    struct spiral_action a;
+
+    /* Wrong shapes, types and unknown names never become proposals. */
+    static const char *bad[] = {
+        "null", "{}", "\"open_app\"", "[null, 1, \"x\", []]",
+        "[{\"type\":\"exec\",\"id\":\"clock\"}]",
+        "[{\"type\":\"open_widget\"}]",
+        "[{\"type\":\"open_widget\",\"id\":5}]",
+        "[{\"type\":\"open_widget\",\"id\":null}]",
+        "[{\"type\":\"open_widget\",\"id\":\"\"}]",
+        "[{\"type\":\"open_widget\",\"id\":\"clock\",\"cmd\":\"rm -rf ~\"}]",
+        "[{\"type\":\"open_app\",\"id\":\"a\\u0000b\"}]",
+        "[{\"type\":\"open_app\",\"id\":\"a\\nb\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":null}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":[1]}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":{}}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":NaN}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":Infinity}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":1e308}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":99999999999999999999}]",
+        "[{\"type\":\"set_setting\",\"key\":\"accent\",\"value\":\"#000000;rm -rf ~ && x\"}]",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) assert(parse_actions(bad[i], p) == 0);
+
+    char huge[9000];
+    int off = snprintf(huge, sizeof(huge), "[{\"type\":\"open_widget\",\"id\":\"");
+    memset(huge + off, 'a', 8000);
+    strcpy(huge + off + 8000, "\"}]");
+    assert(parse_actions(huge, p) == 0);
+    assert(parse_actions("[{\"type\":\"open_widget\",\"id\":\"a\"},{\"type\":\"open_widget\",\"id\":\"b\"},"
+                         "{\"type\":\"open_widget\",\"id\":\"c\"},{\"type\":\"open_widget\",\"id\":\"d\"}]",
+                         p) == SPIRAL_MAX_ACTIONS);
+
+    /* Well formed but not allowed here. */
+    static const char *refused[] = {
+        "[{\"type\":\"open_widget\",\"id\":\"clock; reboot\"}]",
+        "[{\"type\":\"open_app\",\"id\":\"../../bin/sh\"}]",
+        "[{\"type\":\"open_app\",\"id\":\"firefox\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"lock_after_min\",\"value\":0}]",
+        "[{\"type\":\"set_setting\",\"key\":\"app_cmd\",\"value\":\"sh\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"endpoint\",\"value\":\"https://x.y\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"api_key\",\"value\":\"k\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"provider\",\"value\":\"openai\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"wallpaper\",\"value\":\"/etc/x\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"vim_keys\",\"value\":\"true\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"vim_keys\",\"value\":1}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":2.5}]",
+        "[{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":\"2\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"cell_shape\",\"value\":\"star\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"scale\",\"value\":99}]",
+        "[{\"type\":\"set_setting\",\"key\":\"accent\",\"value\":\"red\"}]",
+        "[{\"type\":\"set_setting\",\"key\":\"cell_shape\",\"value\":\"rounded\"}]", /* no change */
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        assert(parse_actions(refused[i], p) == 1);
+        assert(!spiral_actions_validate(&cfg, apps, 2, &p[0], &a));
+    }
+
+    assert(parse_actions("[{\"type\":\"set_setting\",\"key\":\"cell_shape\",\"value\":\"circle\"},"
+                         "{\"type\":\"set_setting\",\"key\":\"blur\",\"value\":500},"
+                         "{\"type\":\"set_setting\",\"key\":\"vim_keys\",\"value\":true}]", p) == 3);
+    struct spiral_action all[SPIRAL_MAX_ACTIONS];
+    assert(spiral_actions_validate_all(&cfg, apps, 2, p, 3, all) == 3);
+    assert(!strncmp(all[0].label, "Set Cell shape to ", 18) && strstr(all[0].label, "ircle"));
+    assert(strstr(all[0].label, "(now ") && strstr(all[1].label, "40")); /* clamped */
+    assert(cfg.theme.cell_shape == CELL_SHAPE_ROUNDED && !cfg.vim_keys); /* preview only */
+
+    p[1] = p[0];
+    assert(spiral_actions_validate_all(&cfg, apps, 2, p, 2, all) == 1); /* duplicate */
+
+    assert(parse_actions("[{\"type\":\"open_app\",\"id\":\"org.mozilla.firefox\"},"
+                         "{\"type\":\"open_app\",\"id\":\"evil\"},"
+                         "{\"type\":\"open_widget\",\"id\":\"terminal\"}]", p) == 3);
+    assert(spiral_actions_validate_all(&cfg, apps, 2, p, 3, all) == 3);
+    assert(!strcmp(all[0].label, "Launch Firefox Web Browser (runs: firefox)"));
+    assert(!strchr(all[1].label, '\n') && !strstr(all[1].label, "\xe2\x80\xae"));
+    assert(strstr(all[2].label, "runs: "));
+    cfg.widgets[all[2].widget_idx].enabled = false;
+    assert(!spiral_actions_validate(&cfg, apps, 2, &p[2], &a));
+    cfg.widgets[all[2].widget_idx].enabled = true;
+
+    static struct spiral_screen_spec screen;
+    spiral_actions_build_screen(all, 3, "Summary", &screen);
+    assert(screen.tile_count == 5 && screen.has_center_input && screen.center_input.read_only);
+    assert(screen.tiles[1].long_title == all[0].label);
+    assert(!strcmp(screen.tiles[4].title, "Cancel"));
+
+    char ctx[4096];
+    snprintf(cfg.llm.api_key, sizeof(cfg.llm.api_key), "sk-secret");
+    spiral_actions_prompt_context(&cfg, apps, 2, "open firefox please", ctx, sizeof(ctx));
+    assert(strstr(ctx, "cell_shape=") && strstr(ctx, "widget ids: ") &&
+           strstr(ctx, "org.mozilla.firefox (Firefox Web Browser)"));
+    assert(!strstr(ctx, "evil") && !strstr(ctx, "sk-secret") && !strstr(ctx, "lock_after"));
+    spiral_actions_prompt_context(&cfg, apps, 2, "make tiles round", ctx, sizeof(ctx));
+    assert(!strstr(ctx, "installed apps"));
+    spiral_actions_prompt_context(&cfg, apps, 2, "open firefox", ctx, 40);
+    assert(strlen(ctx) < 40);
+    printf("PASS: test_ai_actions\n");
+}
+
 static void test_screenshot_dir(void) {
     char out[256];
     assert(spiral_screenshot_dir("/h", NULL, NULL, out, sizeof(out)));
@@ -1717,6 +1904,8 @@ int main(void) {
     test_weather();
     test_media_keys();
     test_power_actions();
+    test_score_breakdown();
+    test_ai_actions();
     test_switcher();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;

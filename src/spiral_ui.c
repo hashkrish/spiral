@@ -180,6 +180,41 @@ void spiral_ui_label(cairo_t *cr, const struct spiral_config *cfg, const char *t
     g_object_unref(layout);
 }
 
+/* Whole text over several lines in a box, shrinking the font to fit. */
+static void draw_wrapped_title(cairo_t *cr, const struct spiral_config *cfg, const char *text,
+                               double x, double y, double width, double height, double size,
+                               PangoAlignment align, struct spiral_ui_rgb color) {
+    if (!text || !*text || width < 5 || height < 8) return;
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    PangoFontDescription *font = pango_font_description_new();
+    pango_font_description_set_family(font, cfg->font_family);
+    pango_font_description_set_weight(font, PANGO_WEIGHT_SEMIBOLD);
+    pango_layout_set_width(layout, (int)(width * PANGO_SCALE));
+    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+    pango_layout_set_alignment(layout, align);
+    char *valid = g_utf8_make_valid(text, -1);
+    pango_layout_set_text(layout, valid, -1);
+    g_free(valid);
+    int h = 0;
+    for (;; size -= 1.0) {
+        pango_font_description_set_absolute_size(font, size * PANGO_SCALE);
+        pango_layout_set_font_description(layout, font);
+        pango_layout_get_pixel_size(layout, NULL, &h);
+        if (h <= height || size <= 10.0) break;
+    }
+    if (h > height) {
+        pango_layout_set_height(layout, (int)(height * PANGO_SCALE));
+        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+        pango_layout_get_pixel_size(layout, NULL, &h);
+    }
+    pango_font_description_free(font);
+    cairo_move_to(cr, round(x), round(y + fmax(0.0, height - h)));
+    set_rgb(cr, color, 1.0);
+    pango_cairo_show_layout(cr, layout);
+    cairo_new_path(cr);
+    g_object_unref(layout);
+}
+
 void spiral_ui_draw_icon(cairo_t *cr, enum spiral_ds_icon icon,
                          double cx, double cy, double s,
                          struct spiral_ui_rgb col, double alpha) {
@@ -1209,6 +1244,22 @@ void spiral_ui_draw_tile_backdrop(cairo_t *cr, const struct spiral_config *cfg,
         if (side >= 44) {
             spiral_ui_label(cr, cfg, tile->title, 2, side * 0.78, side - 4, fmin(11.0, side * 0.16),
                             PANGO_WEIGHT_SEMIBOLD, PANGO_ALIGN_CENTER, PANGO_ELLIPSIZE_END, ink, 1.0);
+        }
+    } else if (tile->wrap_title) {
+        bool diamond = shape == CELL_SHAPE_DIAMOND;
+        double wx = diamond ? side * 0.18 : pad;
+        double ww = diamond ? side * 0.64 : width;
+        double top = centered_shape ? side * (diamond ? 0.42 : 0.40) : pad + s + 6.0;
+        double end = centered_shape ? side * (diamond ? 0.70 : 0.76) : bottom - 9.0;
+        draw_wrapped_title(cr, cfg, tile->long_title ? tile->long_title : tile->title,
+                           wx, top, ww, end - top, fmin(24.0, fmax(11.0, side * 0.10)),
+                           align, ink);
+        if (tile->meter >= 0.0) {
+            double mw = centered_shape ? ww * 0.7 : width;
+            double mx = centered_shape ? (side - mw) * 0.5 : pad;
+            double my = centered_shape ? end + 4.0 : bottom - 4.0;
+            spiral_ui_box(cr, mx, my, mw, 4, 2, ink, 0.13);
+            spiral_ui_box(cr, mx, my, mw * clamp01(tile->meter), 4, 2, icon, 1.0);
         }
     } else if (centered_shape) {
         bool show_sub = (side >= SPIRAL_DS_SUBLINE_MIN_PX);

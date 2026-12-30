@@ -129,6 +129,11 @@ static void parse_llm_json_payload(const char *content, struct spiral_llm_respon
         }
     }
 
+    struct json_object *j_actions = NULL;
+    if (json_object_object_get_ex(parsed, "actions", &j_actions)) {
+        res->action_count = spiral_actions_parse(j_actions, res->actions, SPIRAL_MAX_ACTIONS);
+    }
+
     json_object_put(parsed);
 }
 
@@ -470,6 +475,7 @@ static void *llm_worker_main(void *arg) {
         }
 
         res.prompt_id = req.prompt_id;
+        if (!req.prompt_id) res.action_count = 0;
         pthread_mutex_lock(&client->mu);
         if (!client->stop && generation == client->config_generation &&
             (req.prompt_id || !client->has_result || !client->result.prompt_id)) {
@@ -563,6 +569,22 @@ uint64_t spiral_llm_request_sync(struct spiral_llm_client *client,
              ctx,
              (user_message && user_message[0]) ? user_message : "(auto time-of-day refresh)",
              summary);
+
+    if (user_message && user_message[0]) {
+        /* Only a prompt the user typed may propose actions. */
+        size_t used = strlen(req.system_prompt);
+        snprintf(req.system_prompt + used, sizeof(req.system_prompt) - used,
+                 " %s", SPIRAL_ACTIONS_INSTRUCTIONS);
+        struct spiral_desktop_entry *apps = calloc(SPIRAL_APP_MAX_DESKTOP, sizeof(*apps));
+        size_t app_count = apps ? spiral_desktop_scan(apps, SPIRAL_APP_MAX_DESKTOP) : 0;
+        used = strlen(req.user_prompt);
+        if (used + 1 < sizeof(req.user_prompt)) {
+            req.user_prompt[used++] = '\n';
+            spiral_actions_prompt_context(cfg, apps, app_count, user_message,
+                                          req.user_prompt + used, sizeof(req.user_prompt) - used);
+        }
+        free(apps);
+    }
 
     pthread_mutex_lock(&client->mu);
     if (user_message && user_message[0]) {

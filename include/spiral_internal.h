@@ -27,6 +27,15 @@ void spiral_adjust_priority(struct spiral_server *server, int idx, bool pin);
 void spiral_apply_prompt(struct spiral_server *server);
 void spiral_activate_search_rank(struct spiral_server *server, int rank);
 
+/* spiral_sub.c: the Home sub-spirals */
+void spiral_why_open(struct spiral_server *server, int widget_idx);
+void spiral_actions_offer(struct spiral_server *server, const struct spiral_llm_response *res);
+int spiral_sub_count(const struct spiral_server *server);
+void spiral_sub_close(struct spiral_server *server);
+void spiral_sub_activate(struct spiral_server *server, int rank);
+struct wlr_buffer *spiral_sub_render(struct spiral_server *server, int width, int height);
+void spiral_launch_app(struct spiral_server *server, const char *exec);
+
 /* spiral_pointer.c */
 void spiral_pointer_init(struct spiral_server *server);
 void spiral_pointer_finish(struct spiral_server *server);
