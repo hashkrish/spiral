@@ -9,6 +9,8 @@
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include "spiral_internal.h"
 #include "spiral_session.h"
+#include "spiral_capture.h"
+#include "spiral_gpu.h"
 #include "spiral_input.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
@@ -842,6 +844,7 @@ int spiral_server_init(struct spiral_server *server,
     struct wlr_compositor *compositor =
         wlr_compositor_create(server->wl_display, 6, server->renderer);
     if (!compositor) return -1;
+    spiral_gpu_init(server, compositor);
     wlr_subcompositor_create(server->wl_display);
     wlr_data_device_manager_create(server->wl_display);
     wlr_primary_selection_v1_device_manager_create(server->wl_display);
@@ -872,6 +875,7 @@ int spiral_server_init(struct spiral_server *server,
     if (!server->idle_inhibit) return -1;
 
     if (spiral_window_init(server)) return -1;
+    if (spiral_capture_init(server)) return -1;
 
     spiral_seat_init(server);
     spiral_power_init(server);
@@ -930,6 +934,8 @@ void spiral_server_destroy(struct spiral_server *server) {
 
     spiral_power_finish(server);
     spiral_mediakeys_finish(server);
+    spiral_gpu_finish(server);
+    spiral_capture_finish(server);
     spiral_bus_finish(server);
     spiral_toast_finish(server);
     spiral_lock_finish(server);

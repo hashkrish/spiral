@@ -69,6 +69,7 @@ add_library(spiral_core STATIC
     src/spiral_notify.c
     src/spiral_weather.c
     src/spiral_osd.c
+    src/spiral_shot_path.c
 )
 
 target_include_directories(spiral_core PUBLIC
@@ -127,6 +128,8 @@ add_library(spiral_server OBJECT
     src/spiral_keys.c
     src/spiral_window.c
     src/spiral_output.c
+    src/spiral_capture.c
+    src/spiral_gpu.c
     src/spiral_input.c
     src/spiral_layer.c
     src/spiral_xwayland.c

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "spiral_compositor.h"
+#include "spiral_capture.h"
 
 #include <stdlib.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -32,6 +33,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
     tl->mapped = true;
     wl_list_insert(&server->toplevels, &tl->link);
     spiral_fit_toplevel(server, tl);
+    spiral_capture_window_mapped(tl);
     if (!spiral_grant_focus(server, tl, xs->pid)) spiral_update_visibility(server);
 }
 
@@ -41,6 +43,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
     bool was_window = tl->mapped;
 
     tl->mapped = false;
+    spiral_capture_window_unmapped(tl);
     wl_list_remove(&tl->link);
     wl_list_init(&tl->link);
     if (tl->scene_tree) {
@@ -89,9 +92,22 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
     if (tl->mapped) spiral_grant_focus(tl->server, tl, tl->xsurface->pid);
 }
 
+static void handle_set_title(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, set_title);
+    spiral_capture_window_meta(tl);
+}
+
+static void handle_set_class(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, set_app_id);
+    spiral_capture_window_meta(tl);
+}
+
 static void handle_destroy(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, destroy);
+    spiral_capture_window_unmapped(tl);
     wl_list_remove(&tl->associate.link);
+    wl_list_remove(&tl->set_title.link);
+    wl_list_remove(&tl->set_app_id.link);
     wl_list_remove(&tl->dissociate.link);
     wl_list_remove(&tl->destroy.link);
     wl_list_remove(&tl->request_configure.link);
@@ -121,6 +137,8 @@ static void handle_new_surface(struct wl_listener *listener, void *data) {
     LISTEN(request_fullscreen, handle_request_fullscreen, request_fullscreen);
     LISTEN(request_activate, handle_request_activate, request_activate);
     LISTEN(set_geometry, handle_set_geometry, set_geometry);
+    LISTEN(set_title, handle_set_title, set_title);
+    LISTEN(set_app_id, handle_set_class, set_class);
 #undef LISTEN
 }
 

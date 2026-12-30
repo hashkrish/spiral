@@ -31,6 +31,8 @@
 struct spiral_server;
 struct spiral_bus;
 struct spiral_mediakeys;
+struct wlr_ext_foreign_toplevel_handle_v1;
+struct wlr_ext_image_capture_source_v1;
 struct wlr_idle_inhibit_manager_v1;
 struct wlr_output_power_manager_v1;
 struct wlr_layer_shell_v1;
@@ -71,6 +73,10 @@ struct spiral_toplevel {
     struct wl_listener request_configure;
     struct wl_listener request_activate;
     struct wl_listener set_geometry;
+    /* spiral_capture.c: set while mapped, the scene only while captured */
+    struct wlr_ext_foreign_toplevel_handle_v1 *capture_handle;
+    struct wlr_scene *capture_scene;
+    struct wlr_ext_image_capture_source_v1 *capture_source;
     int widget_idx; /* -1 if unknown */
     bool mapped;
     time_t focus_start;

@@ -9,6 +9,7 @@
 #include "spiral_search.h"
 #include "spiral_session.h"
 #include "spiral_settings.h"
+#include "spiral_shot_path.h"
 #include "spiral_weather.h"
 #include "spiral_widgets.h"
 
@@ -1501,6 +1502,24 @@ static void test_session_export(void) {
     printf("test_session_export passed\n");
 }
 
+static void test_screenshot_dir(void) {
+    char out[256];
+    assert(spiral_screenshot_dir("/h", NULL, NULL, out, sizeof(out)));
+    assert(!strcmp(out, "/h/Pictures/Screenshots"));
+    assert(spiral_screenshot_dir("/h", "/env/pics", "XDG_PICTURES_DIR=\"$HOME/x\"\n", out, sizeof(out)));
+    assert(!strcmp(out, "/env/pics/Screenshots"));
+    assert(spiral_screenshot_dir("/h", "relative", "# c\nXDG_PICTURES_DIR=\"$HOME/Bilder\"\n", out, sizeof(out)));
+    assert(!strcmp(out, "/h/Bilder/Screenshots"));
+    assert(spiral_screenshot_dir("/h", NULL, "XDG_PICTURES_DIR=\"/mnt/p\"", out, sizeof(out)));
+    assert(!strcmp(out, "/mnt/p/Screenshots"));
+    /* Disabled, relative and unterminated entries fall back. */
+    assert(spiral_screenshot_dir("/h", "", "XDG_PICTURES_DIR=\"$HOME/\"\nXDG_PICTURES_DIR=\"rel\"\nXDG_PICTURES_DIR=\"/x", out, sizeof(out)));
+    assert(!strcmp(out, "/h/Pictures/Screenshots"));
+    assert(!spiral_screenshot_dir(NULL, NULL, NULL, out, sizeof(out)));
+    assert(!spiral_screenshot_dir("/h", NULL, NULL, out, 8));
+    printf("test_screenshot_dir passed\n");
+}
+
 static void test_pointer_config(void) {
     char tmp[] = "/tmp/spiral_test_pointer.conf";
     struct spiral_config cfg;
@@ -1585,6 +1604,7 @@ static void test_pointer_config(void) {
 
 int main(void) {
     test_session_export();
+    test_screenshot_dir();
     test_pointer_config();
     test_input_config();
     test_cli_providers();

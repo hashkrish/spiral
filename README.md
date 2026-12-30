@@ -120,6 +120,7 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Screen brightness | Brightness keys (logind; never fully off) |
 | Reload the config file | `Super+Shift+R` or `Alt+Shift+R` |
 | Open notifications | `Super+N` |
+| Save a screenshot | `Print` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
 | Switch to another TTY | `Ctrl+Alt+F1`–`F12` |
 
@@ -134,6 +135,14 @@ Press **Super+L** or **Ctrl+Alt+L**, or open **System → Lock**. Type your pass
 In a session started from a TTY or display manager, displays turn off after 15 idle minutes (**Settings → General → Screen off**, 0 to disable), or about 30 seconds after input stops once the screen is locked. Any key, button or pointer movement turns them back on; that key or button press does nothing else. Windows stay where they are. Idle inhibitors apply as for locking. External tools such as `wlopm` can switch displays through `wlr-output-power-management`.
 
 The password is checked by PAM in a separate process, using `/etc/pam.d/spiral` if it exists and the `login` service otherwise. Failed attempts count toward your system's lockout policy. If you can't unlock, switch to another TTY with **Ctrl+Alt+F3** and end the Spiral process. Spiral has its own lock screen and does not support external lockers such as swaylock or hyprlock.
+
+### Screenshots and screen sharing
+
+**Print** saves a PNG of every monitor to `Screenshots` in your pictures folder (`XDG_PICTURES_DIR`, else `~/Pictures`) and shows the path in a popup. It does nothing while the screen is locked.
+
+`grim`, `wf-recorder`, OBS and `xdg-desktop-portal-wlr` work through the screencopy, export-dmabuf and image-copy-capture protocols. Single windows can be captured too, including hidden ones (`grim -T <identifier>`); menus and other popups are not part of a window capture. While locked, screen captures show only the lock screen and window captures are stopped. As on other wlroots compositors, any Wayland app you run can capture the screen without asking.
+
+If the graphics driver resets, Spiral rebuilds its renderer and briefly resizes windows so they redraw. An app that ignores this stays blank until it next redraws, and running window captures stop.
 
 ### Notifications
 

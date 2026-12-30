@@ -1,5 +1,6 @@
 #include <wlr/backend/session.h>
 #include "spiral_internal.h"
+#include "spiral_capture.h"
 
 #include <string.h>
 
@@ -505,6 +506,12 @@ bool spiral_handle_keybinding(struct spiral_server *server, uint32_t mods, xkb_k
     /* While locked every key belongs to the password field. */
     if (server->locked) {
         spiral_lock_key(server, mods, sym);
+        return true;
+    }
+
+    /* Screenshot (Print); Shift+Print is left for clients */
+    if (sym == XKB_KEY_Print && !shift && !ctrl && !alt) {
+        spiral_capture_screenshot(server);
         return true;
     }
 

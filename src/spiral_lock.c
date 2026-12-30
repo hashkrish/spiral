@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "spiral_compositor.h"
+#include "spiral_capture.h"
 #include "spiral_render.h"
 
 #include <fcntl.h>
@@ -47,6 +48,7 @@ void spiral_lock(struct spiral_server *server) {
         server->prompt_len = 0;
     }
     spiral_toast_hide(server);
+    spiral_capture_drop_windows(server);
     wlr_seat_pointer_end_grab(server->seat);
     wlr_seat_keyboard_end_grab(server->seat);
     wlr_seat_keyboard_clear_focus(server->seat);

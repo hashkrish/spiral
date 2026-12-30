@@ -3,6 +3,7 @@
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/xwayland.h>
 #include "spiral_internal.h"
+#include "spiral_capture.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -208,6 +209,7 @@ static void handle_toplevel_map(struct wl_listener *listener, void *data) {
     (void)data;
 
     tl->mapped = true;
+    spiral_capture_window_mapped(tl);
     pid_t pid = 0;
     wl_client_get_credentials(wl_resource_get_client(tl->xdg_toplevel->resource), &pid, NULL, NULL);
     if (spiral_grant_focus(server, tl, pid)) return;
@@ -228,6 +230,7 @@ static void handle_toplevel_unmap(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, unmap);
     (void)data;
     tl->mapped = false;
+    spiral_capture_window_unmapped(tl);
     spiral_toplevel_unmapped(tl->server, tl);
 }
 
@@ -253,9 +256,16 @@ static void handle_toplevel_request_fullscreen(struct wl_listener *listener, voi
     spiral_fit_toplevel(tl->server, tl);
 }
 
-static void handle_toplevel_meta(struct wl_listener *listener, void *data) {
-    (void)listener;
+static void handle_toplevel_title(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, set_title);
     (void)data;
+    spiral_capture_window_meta(tl);
+}
+
+static void handle_toplevel_app_id(struct wl_listener *listener, void *data) {
+    struct spiral_toplevel *tl = wl_container_of(listener, tl, set_app_id);
+    (void)data;
+    spiral_capture_window_meta(tl);
 }
 
 static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
@@ -267,6 +277,7 @@ static void handle_toplevel_destroy(struct wl_listener *listener, void *data) {
         spiral_record_focus_dwell(server, tl);
         server->focused = NULL;
     }
+    spiral_capture_window_unmapped(tl);
     wl_list_remove(&tl->map.link);
     wl_list_remove(&tl->unmap.link);
     wl_list_remove(&tl->commit.link);
@@ -306,9 +317,9 @@ static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
     wl_signal_add(&xdg_tl->events.destroy, &tl->destroy);
     tl->request_fullscreen.notify = handle_toplevel_request_fullscreen;
     wl_signal_add(&xdg_tl->events.request_fullscreen, &tl->request_fullscreen);
-    tl->set_title.notify = handle_toplevel_meta;
+    tl->set_title.notify = handle_toplevel_title;
     wl_signal_add(&xdg_tl->events.set_title, &tl->set_title);
-    tl->set_app_id.notify = handle_toplevel_meta;
+    tl->set_app_id.notify = handle_toplevel_app_id;
     wl_signal_add(&xdg_tl->events.set_app_id, &tl->set_app_id);
 
     wl_list_insert(&server->toplevels, &tl->link);
