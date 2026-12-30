@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(spiral C)
+project(spiral LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -105,8 +105,8 @@ target_compile_options(spiral_ui PRIVATE
     -Wall -Wextra -Wno-unused-parameter -D_DEFAULT_SOURCE
 )
 
-add_executable(spiral
-    src/main.c
+# Everything but main() and PAM, so the compositor test can link the same objects.
+add_library(spiral_server OBJECT
     src/spiral_render.c
     src/spiral_compositor.c
     src/spiral_seat.c
@@ -119,12 +119,11 @@ add_executable(spiral
     src/spiral_lock.c
     src/spiral_toast.c
     src/spiral_bus.c
-    src/spiral_auth.c
     "${XDG_SHELL_PROTOCOL_H}"
     "${LAYER_SHELL_PROTOCOL_H}"
 )
 
-target_include_directories(spiral PRIVATE
+target_include_directories(spiral_server PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${WLR_INCLUDE_DIRS}
@@ -138,16 +137,16 @@ target_include_directories(spiral PRIVATE
     ${XCB_INCLUDE_DIRS}
 )
 
-target_compile_definitions(spiral PRIVATE
+target_compile_definitions(spiral_server PUBLIC
     WLR_USE_UNSTABLE
     _POSIX_C_SOURCE=200809L
 )
 
-target_compile_options(spiral PRIVATE
+target_compile_options(spiral_server PRIVATE
     -Wall -Wextra -Wno-unused-parameter
 )
 
-target_link_libraries(spiral PRIVATE
+target_link_libraries(spiral_server PUBLIC
     spiral_ui
     spiral_core
     ${WLR_LIBRARIES}
@@ -156,12 +155,18 @@ target_link_libraries(spiral PRIVATE
     ${CAIRO_LIBRARIES}
     ${PANGOCAIRO_LIBRARIES}
     ${PIXMAN_LIBRARIES}
-    ${PAM_LIBRARIES}
     ${SYSTEMD_LIBRARIES}
     ${XCB_LIBRARIES}
     Threads::Threads
     m
 )
+
+add_executable(spiral src/main.c src/spiral_auth.c)
+target_link_libraries(spiral PRIVATE spiral_server ${PAM_LIBRARIES})
+target_compile_definitions(spiral PRIVATE
+    _POSIX_C_SOURCE=200809L
+)
+target_compile_options(spiral PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 enable_testing()
 add_executable(test_spiral tests/test_spiral.c src/spiral_input.c)
@@ -175,6 +180,31 @@ target_link_libraries(test_media PRIVATE spiral_ui)
 target_compile_options(test_media PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME spiral_media_tests COMMAND test_media "${CMAKE_CURRENT_SOURCE_DIR}/docs/preview.png")
 set_tests_properties(spiral_media_tests PROPERTIES TIMEOUT 10)
+
+# Headless compositor test: a real server and real Wayland clients in one process.
+pkg_check_modules(WAYLAND_CLIENT REQUIRED wayland-client)
+set(TEST_PROTOCOLS)
+foreach(xml "${XDG_SHELL_XML}" "${LAYER_SHELL_XML}"
+        "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml")
+    get_filename_component(name "${xml}" NAME_WE)
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-client-protocol.h")
+    set(code "${CMAKE_CURRENT_BINARY_DIR}/${name}-protocol.c")
+    add_custom_command(
+        OUTPUT "${header}" "${code}"
+        COMMAND ${WAYLAND_SCANNER} client-header "${xml}" "${header}"
+        COMMAND ${WAYLAND_SCANNER} private-code "${xml}" "${code}"
+        DEPENDS "${xml}")
+    list(APPEND TEST_PROTOCOLS "${header}" "${code}")
+endforeach()
+add_executable(test_compositor tests/test_compositor.c tests/client.c ${TEST_PROTOCOLS})
+target_link_libraries(test_compositor PRIVATE spiral_server ${WAYLAND_CLIENT_LIBRARIES})
+target_include_directories(test_compositor PRIVATE ${WAYLAND_CLIENT_INCLUDE_DIRS})
+target_compile_definitions(test_compositor PRIVATE _GNU_SOURCE)
+target_compile_options(test_compositor PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter)
+foreach(group windows popups dnd layer lock)
+    add_test(NAME spiral_compositor_${group} COMMAND test_compositor ${group})
+    set_tests_properties(spiral_compositor_${group} PROPERTIES TIMEOUT 60)
+endforeach()
 
 install(TARGETS spiral RUNTIME DESTINATION bin)
 # Installs the lock screen's PAM service only when the prefix is /usr.
