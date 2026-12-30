@@ -213,8 +213,16 @@ set_tests_properties(spiral_media_tests PROPERTIES TIMEOUT 10)
 # Headless compositor test: a real server and real Wayland clients in one process.
 pkg_check_modules(WAYLAND_CLIENT REQUIRED wayland-client)
 set(TEST_PROTOCOLS)
-foreach(xml "${XDG_SHELL_XML}" "${LAYER_SHELL_XML}"
-        "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml")
+foreach(xml "${XDG_SHELL_XML}" "${LAYER_SHELL_XML}" "${OUTPUT_POWER_XML}"
+        "${WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/unstable/relative-pointer/relative-pointer-unstable-v1.xml"
+        "${WAYLAND_PROTOCOLS_DIR}/unstable/text-input/text-input-unstable-v3.xml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/protocols/input-method-unstable-v2.xml"
+        "${CMAKE_CURRENT_SOURCE_DIR}/protocols/virtual-keyboard-unstable-v1.xml")
     get_filename_component(name "${xml}" NAME_WE)
     set(header "${CMAKE_CURRENT_BINARY_DIR}/${name}-client-protocol.h")
     set(code "${CMAKE_CURRENT_BINARY_DIR}/${name}-protocol.c")
@@ -230,7 +238,7 @@ target_link_libraries(test_compositor PRIVATE spiral_server ${WAYLAND_CLIENT_LIB
 target_include_directories(test_compositor PRIVATE ${WAYLAND_CLIENT_INCLUDE_DIRS})
 target_compile_definitions(test_compositor PRIVATE _GNU_SOURCE)
 target_compile_options(test_compositor PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter)
-foreach(group windows popups dnd layer lock)
+foreach(group windows popups dnd layer lock switcher pointer ime power capture sub notify gpu)
     add_test(NAME spiral_compositor_${group} COMMAND test_compositor ${group})
     set_tests_properties(spiral_compositor_${group} PROPERTIES TIMEOUT 60)
 endforeach()
