@@ -250,6 +250,8 @@ struct spiral_server {
     struct wlr_scene_buffer *toast_node;
     struct wl_event_source *toast_timer;
     uint32_t toast_id;
+    struct wl_event_source *notify_save_timer;
+    bool notify_save_pending;
 
     bool home_visible;
     bool home_dirty;
@@ -379,8 +381,14 @@ void spiral_lock_finish(struct spiral_server *server);
 
 /* spiral_toast.c */
 void spiral_notifications_changed(struct spiral_server *server, uint32_t new_id);
+/* Write the history soon, off the input and rendering path. */
+void spiral_notifications_persist(struct spiral_server *server);
+/* Redraw the toast in place, keeping its timeout. */
+void spiral_toast_refresh(struct spiral_server *server);
+/* One-shot focus grant for a client the user just asked to act. */
+const char *spiral_issue_activation(struct spiral_server *server);
 void spiral_toast_hide(struct spiral_server *server);
-bool spiral_toast_click(struct spiral_server *server, double x, double y);
+bool spiral_toast_click(struct spiral_server *server, double x, double y, bool details);
 void spiral_toast_finish(struct spiral_server *server);
 
 /* spiral_bus.c: notification service and logind (sleep and lock signals) */

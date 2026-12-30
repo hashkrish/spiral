@@ -20,6 +20,8 @@ lock_after_min = 10
 screen_off_min = 15
 # Vim motions h/j/k/l, 0/^/$ and gg/G (off by default)
 vim_keys = false
+# Keep the last 24 notifications across restarts. false deletes what is stored.
+save_notifications = true
 # Automatically add frequently used apps to Home spiral (with real app icons)
 auto_add_apps = true
 # Opens/focus switches (or minutes of dwell time) before auto-adding (1-20)

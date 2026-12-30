@@ -179,8 +179,20 @@ static bool grant_focus(struct spiral_server *server, struct spiral_toplevel *tl
 
 /* Grant only if pid belongs to the session Spiral just launched. */
 bool spiral_grant_focus(struct spiral_server *server, struct spiral_toplevel *tl, pid_t pid) {
-    return server->launch_session && pid > 0 && getsid(pid) == server->launch_session &&
+    return server->launch_session > 0 && pid > 0 && getsid(pid) == server->launch_session &&
            grant_focus(server, tl);
+}
+
+const char *spiral_issue_activation(struct spiral_server *server) {
+    if (server->locked || !server->activation) return NULL;
+    struct wlr_xdg_activation_token_v1 *token = wlr_xdg_activation_token_v1_create(server->activation);
+    if (!token) return NULL;
+    snprintf(server->launch_token, sizeof(server->launch_token), "%s",
+             wlr_xdg_activation_token_v1_get_name(token));
+    server->launch_session = -1; /* token only: no process session to match */
+    server->launch_deadline = spiral_monotonic_seconds() + 10;
+    server->last_launched_widget = -1;
+    return server->launch_token;
 }
 
 static void handle_request_activate(struct wl_listener *listener, void *data) {

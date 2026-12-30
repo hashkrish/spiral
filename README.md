@@ -161,7 +161,11 @@ If the graphics driver resets, Spiral rebuilds its renderer and briefly resizes 
 
 ### Notifications
 
-Spiral provides `org.freedesktop.Notifications` on the session bus. New notifications pop up as a tile in the top-right corner for six seconds; critical ones stay until clicked. Click a popup to run its default action. The **Notifications** tile keeps the last 24, with search, **Quiet** (no popups except critical), and **Clear**. History is not saved across restarts. If another notification daemon already owns the name, Spiral leaves it in charge.
+Spiral provides `org.freedesktop.Notifications` on the session bus. New notifications pop up as a tile in the top-right corner for six seconds; critical ones stay until clicked. Click a popup to run its default action; if it has other actions but no default one, the click opens it instead. Right-click a popup to open it. The **Notifications** tile keeps the last 24, with search, **Quiet** (no popups except critical), and **Clear**; entries you have opened are dimmed.
+
+Opening a notification shows the message at the center with a tile for each action it offers (up to four, plus **Open** for the default one), **Dismiss** and **Back**. `Esc` returns to the list. Actions are offered only while the app that sent them is still connected to the session bus, so a sender that exits immediately (`notify-send` without `-A` or `-w`) has none. An action closes the notification unless the sender marked it resident.
+
+History is kept in Spiral's database (readable only by you) and restored after a restart, without actions. Notifications marked transient are never saved. Set `save_notifications = false`, or turn off **History** in Settings, to delete what is stored and save nothing. If another notification daemon already owns the name, Spiral leaves it in charge.
 
 ### Displays and apps
 
@@ -378,7 +382,7 @@ Spiral follows `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME`. The def
 | `~/.config/spiral/spiral.conf` | Settings and widget definitions |
 | `~/.config/spiral/notes.txt` | Notes and tasks |
 | `~/.config/spiral/bookmarks.txt` | Web bookmarks |
-| `~/.local/share/spiral/spiral.db` | SQLite database of learned priorities, app usage, focus time, idle events, and search selections |
+| `~/.local/share/spiral/spiral.db` | SQLite database of learned priorities, app usage, focus time, idle events, search selections, and notification history |
 | `~/.cache/spiral/weather.txt` | Cached weather text |
 
 When the database is empty, Spiral imports legacy learning data from `learner.json` in the same directory if present.

@@ -1,6 +1,7 @@
 #include "spiral_osd.h"
 #include "spiral_apps.h"
 #include "spiral_config.h"
+#include "spiral_db.h"
 #include "spiral_input.h"
 #include "spiral_layout.h"
 #include "spiral_llm.h"
@@ -18,6 +19,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -470,11 +472,11 @@ static void test_settings_search_and_editing(void) {
     /* Default numbering is off (opt-in) */
     assert(cfg.show_numbers == false);
 
-    /* Navigate into General -> 21-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
+    /* Navigate into General -> 22-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
     spiral_settings_set_view(&st, &cfg, SVIEW_GENERAL, -1);
-    assert(st.cell_count == 22);
+    assert(st.cell_count == 23);
     spiral_settings_compute_layout(&st, &cfg, 1280, 800);
-    assert(st.layout.cell_count == 22);
+    assert(st.layout.cell_count == 23);
 
     /* Vim motions are off by default (opt-in) and toggle from Settings */
     assert(cfg.vim_keys == false);
@@ -1247,6 +1249,163 @@ static void test_notifications(void) {
     printf("PASS: test_notifications\n");
 }
 
+static void test_notification_actions(void) {
+    static struct spiral_notify_store s;
+    memset(&s, 0, sizeof(s));
+    uint32_t id = spiral_notify_add(&s, 0, "Mail", "Invite", "Lunch?", false, true, 100);
+    struct spiral_notification *n = spiral_notify_find(&s, id);
+    char long_key[SPIRAL_NOTIFY_KEY + 1];
+    memset(long_key, 'k', sizeof(long_key) - 1);
+    long_key[sizeof(long_key) - 1] = '\0';
+    /* A truncated key would invoke nothing, so it is refused; labels truncate. */
+    assert(!spiral_notify_add_action(n, long_key, "x"));
+    assert(!spiral_notify_add_action(n, "", "x") && !spiral_notify_add_action(n, "default", "x"));
+    char label[80];
+    memset(label, 'a', 46);
+    strcpy(label + 46, "\xc3\xa9tail");
+    assert(spiral_notify_add_action(n, "yes", label));
+    assert(strlen(n->actions[0].label) == 46);
+    assert(!spiral_notify_add_action(n, "yes", "again"));
+    assert(spiral_notify_add_action(n, "no", "No"));
+    assert(spiral_notify_add_action(n, "later", ""));
+    assert(spiral_notify_add_action(n, "more", "More"));
+    assert(!spiral_notify_add_action(n, "fifth", "Fifth") && n->action_count == 4);
+    assert(strcmp(n->actions[2].label, "later") == 0);
+
+    /* Unknown keys do nothing; known ones report, then close. */
+    assert(!spiral_notify_invoke(&s, id, "bogus") && s.event_count == 0);
+    n->resident = true;
+    assert(spiral_notify_invoke(&s, id, n->actions[1].key));
+    assert(s.count == 1 && s.event_count == 1 && strcmp(s.events[0].key, "no") == 0);
+    assert(spiral_notify_find(&s, id)->read);
+    n = spiral_notify_find(&s, id);
+    n->resident = false;
+    assert(spiral_notify_invoke(&s, id, n->actions[0].key));
+    assert(s.count == 0 && s.event_count == 3 && strcmp(s.events[1].key, "yes") == 0);
+    assert(s.events[2].reason == NOTIFY_DISMISSED);
+
+    /* A sender that left can no longer receive anything. */
+    id = spiral_notify_add(&s, 0, "Mail", "Invite", "", false, true, 101);
+    n = spiral_notify_find(&s, id);
+    spiral_notify_add_action(n, "yes", "Yes");
+    strcpy(n->sender, ":1.7");
+    assert(!spiral_notify_sender_gone(&s, ":1.8"));
+    assert(spiral_notify_sender_gone(&s, ":1.7"));
+    assert(n->action_count == 0 && !n->has_default_action);
+    assert(!spiral_notify_invoke(&s, id, "yes"));
+
+    /* Opening an entry shows it with a tile per action. */
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    struct spiral_widget_store store;
+    spiral_widgets_init(&store);
+    store.notifications = &s;
+    spiral_notify_clear(&s);
+    s.event_count = 0;
+    id = spiral_notify_add(&s, 0, "Mail", "Invite", "Lunch?", false, true, 102);
+    spiral_notify_add_action(spiral_notify_find(&s, id), "yes", "Accept");
+    static struct spiral_app_state app;
+    memset(&app, 0, sizeof(app));
+    spiral_apps_open(&app, SPIRAL_APP_NOTIFICATIONS, &cfg, &store);
+    spiral_apps_activate_rank(&app, &cfg, &store, 3);
+    assert(app.notify_detail == id && app.cell_count == 5); /* hub, open, accept, dismiss, back */
+    assert(app.selected_rank == 1 && spiral_notify_find(&s, id)->read && s.event_count == 0);
+    struct spiral_screen_spec *screen = calloc(1, sizeof(*screen));
+    spiral_apps_build_screen(&app, screen);
+    assert(screen->has_center_input && screen->center_input.read_only);
+    assert(strcmp(screen->center_input.text, "Lunch?") == 0);
+    free(screen);
+    struct spiral_app_result r = spiral_apps_back(&app, &cfg, &store);
+    assert(!(r.flags & APP_RES_CLOSE) && !app.notify_detail && app.selected_rank == 3);
+    spiral_apps_activate_rank(&app, &cfg, &store, 3);
+    r = spiral_apps_activate_rank(&app, &cfg, &store, 2);
+    assert((r.flags & APP_RES_NOTIFY) && s.count == 0 && !app.notify_detail);
+    assert(s.event_count == 2 && strcmp(s.events[0].key, "yes") == 0);
+    puts("PASS: test_notification_actions");
+}
+
+static void test_notification_history(void) {
+    char dir[] = "/tmp/spiral_notify_XXXXXX";
+    assert(mkdtemp(dir));
+    char path[128];
+    snprintf(path, sizeof(path), "%s/spiral.db", dir);
+
+    /* A database from before history was saved gains the table on open. */
+    sqlite3 *db = NULL;
+    assert(sqlite3_open(path, &db) == SQLITE_OK);
+    assert(sqlite3_exec(db, "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+                            "INSERT INTO meta VALUES ('total_interactions','7');",
+                        NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(db);
+    assert(!chmod(path, 0644));
+
+    static struct spiral_notify_store s, loaded;
+    memset(&s, 0, sizeof(s));
+    assert(spiral_db_load_notifications(&s, path) && s.count == 0 && s.last_id == 0);
+    struct stat st;
+    assert(!stat(path, &st) && (st.st_mode & 0777) == 0600);
+
+    char body[400];
+    memset(body, 'b', 190);
+    strcpy(body + 190, "\xc3\xa9 cut off");
+    uint32_t a = spiral_notify_add(&s, 0, "Mail", "Invoice", body, true, true, 1000);
+    spiral_notify_add_action(spiral_notify_find(&s, a), "pay", "Pay");
+    spiral_notify_mark_read(&s, a);
+    uint32_t t = spiral_notify_add(&s, 0, "Player", "Song", "", false, false, 1001);
+    spiral_notify_find(&s, t)->transient = true;
+    uint32_t c = spiral_notify_add(&s, 0, "Chat", "Hi", "there", false, false, 1002);
+    assert(spiral_db_save_notifications(&s, path, true) && !s.dirty);
+
+    memset(&loaded, 0, sizeof(loaded));
+    assert(spiral_db_load_notifications(&loaded, path));
+    assert(loaded.count == 2 && loaded.items[0].id == c && loaded.items[1].id == a);
+    assert(!spiral_notify_find(&loaded, t) && loaded.last_id == c && loaded.event_count == 0);
+    struct spiral_notification *n = spiral_notify_find(&loaded, a);
+    assert(n->restored && n->read && n->critical && n->when == 1000);
+    assert(!n->action_count && !n->has_default_action && strlen(n->body) == 190);
+    assert(!strcmp(n->app, "Mail") && !strcmp(n->summary, "Invoice"));
+
+    /* Restored entries signal nobody, and new ids do not reuse theirs. */
+    spiral_notify_activate(&loaded, c);
+    assert(loaded.count == 1 && loaded.event_count == 0 && loaded.dirty);
+    uint32_t d = spiral_notify_add(&loaded, a, "Other", "Stale id", "", false, false, 1003);
+    assert(d != a && d > c && loaded.count == 2);
+    assert(spiral_notify_add(&loaded, a, "Mail", "Replaced", "", false, false, 1004) == a);
+    assert(!spiral_notify_find(&loaded, a)->restored);
+
+    /* Dismissals reach the disk, and ids survive an emptied history. */
+    spiral_notify_clear(&loaded);
+    assert(spiral_db_save_notifications(&loaded, path, true));
+    memset(&s, 0, sizeof(s));
+    assert(spiral_db_load_notifications(&s, path) && s.count == 0 && s.last_id == d);
+
+    for (int i = 0; i < SPIRAL_NOTIFY_MAX + 5; i++)
+        spiral_notify_add(&s, 0, "Spam", "x", "", false, false, 2000 + i);
+    assert(spiral_db_save_notifications(&s, path, true));
+    memset(&loaded, 0, sizeof(loaded));
+    assert(spiral_db_load_notifications(&loaded, path) && loaded.count == SPIRAL_NOTIFY_MAX);
+
+    /* Turning saving off deletes what is stored. */
+    assert(spiral_db_save_notifications(&loaded, path, false));
+    memset(&s, 0, sizeof(s));
+    assert(spiral_db_load_notifications(&s, path) && s.count == 0);
+
+    struct spiral_config cfg, saved;
+    spiral_config_init_defaults(&cfg);
+    assert(cfg.save_notifications);
+    cfg.save_notifications = false;
+    char conf[128];
+    snprintf(conf, sizeof(conf), "%s/spiral.conf", dir);
+    assert(spiral_config_save(&cfg, conf));
+    spiral_config_init_defaults(&saved);
+    assert(spiral_config_load(&saved, conf) && !saved.save_notifications);
+
+    unlink(conf);
+    unlink(path);
+    assert(!rmdir(dir));
+    puts("PASS: test_notification_history");
+}
+
 static void test_display_settings(void) {
     struct spiral_config cfg, loaded;
     spiral_config_init_defaults(&cfg);
@@ -1899,6 +2058,8 @@ int main(void) {
     test_universal_search();
     test_auto_add_apps();
     test_notifications();
+    test_notification_actions();
+    test_notification_history();
     test_display_settings();
     test_lock_settings();
     test_weather();

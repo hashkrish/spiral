@@ -55,7 +55,8 @@ enum spiral_app_cell_kind {
     ACELL_BOOKMARK,
     ACELL_FILE,
     ACELL_DESKTOP,
-    ACELL_NOTIFICATION
+    ACELL_NOTIFICATION,
+    ACELL_NOTIFY_ACTION  /* value: action index, -1 = default */
 };
 
 struct spiral_app_cell {
@@ -133,6 +134,9 @@ struct spiral_app_state {
     struct spiral_desktop_entry apps[SPIRAL_APP_MAX_DESKTOP];
     size_t app_count;
 
+    /* Notification being read in the Notifications app; 0 = the list */
+    uint32_t notify_detail;
+
     /* Cached DNS / kernel / uptime strings */
     char sys_uptime[SPIRAL_STR_SMALL];
     char sys_kernel[SPIRAL_STR_SMALL];
@@ -154,6 +158,11 @@ void spiral_apps_open_wallpaper_picker(struct spiral_app_state *app,
                                        const struct spiral_config *cfg,
                                        const struct spiral_widget_store *store);
 void spiral_apps_close(struct spiral_app_state *app);
+/* Open one notification's detail view in an app already showing Notifications. */
+void spiral_apps_show_notification(struct spiral_app_state *app,
+                                   const struct spiral_config *cfg,
+                                   const struct spiral_widget_store *store,
+                                   uint32_t id);
 void spiral_apps_refresh(struct spiral_app_state *app,
                          const struct spiral_config *cfg,
                          const struct spiral_widget_store *store);

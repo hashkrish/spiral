@@ -131,6 +131,7 @@ struct spiral_config {
     double cell_shrink; /* Per-step spiral size reduction [0.00..0.10] */
     bool show_numbers; /* Opt-in 1..9 rank keycaps (default false) */
     bool vim_keys;     /* Opt-in vim motions h/j/k/l, 0/^/$, gg/G (default false) */
+    bool save_notifications; /* Keep notification history across restarts (default true) */
     bool auto_add_apps; /* Automatically promote frequently used apps to Home */
     int auto_add_min_uses; /* Opens/focus switches (or minutes of dwell) before auto-adding [1..20] */
     double scale;       /* Output scale: 0 = auto, or [0.5..3.0] */

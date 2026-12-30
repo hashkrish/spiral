@@ -37,6 +37,8 @@ enum app_action_id {
     AACT_LOCK,
     AACT_NOTIFY_DND,
     AACT_NOTIFY_CLEAR,
+    AACT_NOTIFY_DISMISS,
+    AACT_NOTIFY_BACK,
     AACT_SUSPEND,
     AACT_RESTART,
     AACT_POWEROFF
@@ -573,6 +575,34 @@ static const char *note_display_text(const char *line) {
     return line;
 }
 
+static void notification_when(time_t when, char *out, size_t cap) {
+    struct tm tm_n, tm_now;
+    time_t now = time(NULL);
+    localtime_r(&when, &tm_n);
+    localtime_r(&now, &tm_now);
+    bool today = tm_n.tm_yday == tm_now.tm_yday && tm_n.tm_year == tm_now.tm_year;
+    strftime(out, cap, today ? "%H:%M" : "%d %b %H:%M", &tm_n);
+}
+
+/* The message sits in the center; each thing you can do with it is a tile. */
+static void build_notification_detail(struct spiral_app_state *app,
+                                      const struct spiral_notification *n) {
+    struct spiral_tile_spec *hub = &app->cells[0].spec;
+    char when[32];
+    notification_when(n->when, when, sizeof(when));
+    hub->icon = DS_ICON_BELL;
+    spiral_notify_copy(hub->title, sizeof(hub->title), n->summary);
+    snprintf(hub->subline, sizeof(hub->subline), "%s · %s", n->app[0] ? n->app : "App", when);
+    spiral_notify_copy(hub->preview_text, sizeof(hub->preview_text),
+                       n->body[0] ? n->body : n->summary);
+    if (n->has_default_action)
+        push_cell(app, ACELL_NOTIFY_ACTION, -1, DS_ICON_PLAY, "Open", "Default action", "#7ee787");
+    for (int i = 0; i < n->action_count; i++)
+        push_cell(app, ACELL_NOTIFY_ACTION, i, DS_ICON_NEXT, n->actions[i].label, "Action", "#7cd9f5");
+    push_cell(app, ACELL_ACTION, AACT_NOTIFY_DISMISS, DS_ICON_CLOSE, "Dismiss", "Remove", "#ffab81");
+    push_cell(app, ACELL_ACTION, AACT_NOTIFY_BACK, DS_ICON_BACK, "Back", "Inbox", "#89d2ff");
+}
+
 static void build_cells(struct spiral_app_state *app,
                         const struct spiral_config *cfg,
                         const struct spiral_widget_store *store) {
@@ -749,6 +779,17 @@ static void build_cells(struct spiral_app_state *app,
     case SPIRAL_APP_NOTIFICATIONS: {
         const struct spiral_notify_store *ns = store ? store->notifications : NULL;
         int total = ns ? ns->count : 0;
+        if (app->notify_detail) {
+            const struct spiral_notification *open = NULL;
+            for (int i = 0; i < total && !filtering; i++)
+                if (ns->items[i].id == app->notify_detail) open = &ns->items[i];
+            if (open) {
+                build_notification_detail(app, open);
+                break;
+            }
+            app->notify_detail = 0; /* closed or dismissed meanwhile */
+            app->selected_rank = 0;
+        }
         app->cells[0].spec.icon = filtering ? DS_ICON_SEARCH : DS_ICON_BELL;
         safe_copy(app->cells[0].spec.title, sizeof(app->cells[0].spec.title),
                   filtering ? "Search" : "Inbox");
@@ -767,14 +808,13 @@ static void build_cells(struct spiral_app_state *app,
                 !matches_query(n->body, n->app, app->search_query)) continue;
             app->match_count++;
             if (app->cell_count >= SPIRAL_MAX_CELLS - (filtering ? 0 : 1)) continue;
-            char when[16], sub[SPIRAL_STR_MED];
-            struct tm tm_n;
-            localtime_r(&n->when, &tm_n);
-            strftime(when, sizeof(when), "%H:%M", &tm_n);
+            char when[32], sub[SPIRAL_STR_MED];
+            notification_when(n->when, when, sizeof(when));
             snprintf(sub, sizeof(sub), "%s · %s", n->app[0] ? n->app : "App", when);
             push_cell(app, ACELL_NOTIFICATION, (int)n->id, DS_ICON_BELL, n->summary, sub, "#ffd76e");
             struct spiral_tile_spec *sp = &app->cells[app->cell_count - 1].spec;
             sp->is_alert = n->critical;
+            sp->muted = n->read; /* a status dot would sit on the preview text */
             safe_copy(sp->preview_text, sizeof(sp->preview_text), n->body);
         }
         if (filtering) {
@@ -1040,6 +1080,26 @@ void spiral_apps_open_wallpaper_picker(struct spiral_app_state *app,
     build_cells(app, cfg, store);
 }
 
+void spiral_apps_show_notification(struct spiral_app_state *app,
+                                   const struct spiral_config *cfg,
+                                   const struct spiral_widget_store *store,
+                                   uint32_t id) {
+    if (!app || !cfg || app->kind != SPIRAL_APP_NOTIFICATIONS || !store || !store->notifications)
+        return;
+    struct spiral_notification *n = spiral_notify_find(store->notifications, id);
+    if (!n) return;
+    spiral_notify_mark_read(store->notifications, id);
+    app->input_mode = AINPUT_NONE;
+    app->search_query[0] = '\0';
+    app->search_len = 0;
+    app->pointer_on_cell = false;
+    app->notify_detail = id;
+    /* Without actions, rank 1 is Dismiss: don't let a repeated Enter discard it. */
+    app->active_is_keyboard = n->has_default_action || n->action_count > 0;
+    app->selected_rank = app->active_is_keyboard ? 1 : 0;
+    build_cells(app, cfg, store);
+}
+
 void spiral_apps_close(struct spiral_app_state *app) {
     if (!app) return;
     app->kind = SPIRAL_APP_NONE;
@@ -1084,6 +1144,14 @@ void spiral_apps_build_screen(const struct spiral_app_state *app,
             snprintf(out->center_input.hint, sizeof(out->center_input.hint),
                      "%zu match%s · Enter", app->match_count, app->match_count == 1 ? "" : "es");
         }
+    } else if (app->kind == SPIRAL_APP_NOTIFICATIONS && app->notify_detail) {
+        const struct spiral_tile_spec *hub = &app->cells[0].spec;
+        out->has_center_input = true;
+        out->center_input.icon = hub->icon;
+        out->center_input.read_only = true;
+        out->center_input.text = hub->preview_text;
+        safe_copy(out->center_input.heading, sizeof(out->center_input.heading), hub->title);
+        safe_copy(out->center_input.hint, sizeof(out->center_input.hint), hub->subline);
     } else if (app->input_mode != AINPUT_NONE) {
         out->has_center_input = true;
         out->center_input.text = app->input_buf;
@@ -1129,7 +1197,7 @@ static void focus_top_match(struct spiral_app_state *app) {
 }
 
 void spiral_apps_begin_search(struct spiral_app_state *app) {
-    if (!app) return;
+    if (!app || app->notify_detail) return;
     app->input_mode = AINPUT_SEARCH;
     app->pointer_on_cell = false;
     focus_top_match(app);
@@ -1266,6 +1334,17 @@ struct spiral_app_result spiral_apps_back(struct spiral_app_state *app,
         spiral_apps_cancel_input(app);
         return res;
     }
+    if (app->kind == SPIRAL_APP_NOTIFICATIONS && app->notify_detail) {
+        uint32_t id = app->notify_detail;
+        app->notify_detail = 0;
+        app->selected_rank = 0;
+        build_cells(app, cfg, store);
+        for (int i = 1; i < app->cell_count; i++) {
+            if (app->cells[i].kind == ACELL_NOTIFICATION && (uint32_t)app->cells[i].value == id)
+                app->selected_rank = i;
+        }
+        return res;
+    }
     if (app->kind == SPIRAL_APP_FILES && strcmp(app->files_cwd, app->files_home) != 0 &&
         strcmp(app->files_cwd, "/") != 0) {
         char next[SPIRAL_STR_LONG];
@@ -1305,9 +1384,7 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
 
     if (cell.kind == ACELL_NOTIFICATION) {
         if (store && store->notifications) {
-            spiral_notify_activate(store->notifications, (uint32_t)cell.value);
-            build_cells(app, cfg, store);
-            if (app->selected_rank >= app->cell_count) app->selected_rank = 0;
+            spiral_apps_show_notification(app, cfg, store, (uint32_t)cell.value);
             res.flags |= APP_RES_NOTIFY;
         }
         return res;
@@ -1319,6 +1396,16 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
     if (app->confirm_action) {
         app->confirm_action = 0;
         build_cells(app, cfg, store);
+    }
+
+    if (cell.kind == ACELL_NOTIFY_ACTION) {
+        struct spiral_notify_store *ns = store ? store->notifications : NULL;
+        const struct spiral_notification *n = ns ? spiral_notify_find(ns, app->notify_detail) : NULL;
+        const char *key = !n ? NULL : cell.value < 0 ? "default" :
+                          cell.value < n->action_count ? n->actions[cell.value].key : NULL;
+        if (key && spiral_notify_invoke(ns, app->notify_detail, key)) res.flags |= APP_RES_NOTIFY;
+        build_cells(app, cfg, store);
+        return res;
     }
 
     if (cell.kind == ACELL_ACTION) {
@@ -1351,6 +1438,15 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
                 res.flags |= APP_RES_NOTIFY;
             }
             return res;
+        case AACT_NOTIFY_DISMISS:
+            if (store && store->notifications) {
+                spiral_notify_close(store->notifications, app->notify_detail, NOTIFY_DISMISSED);
+                build_cells(app, cfg, store);
+                res.flags |= APP_RES_NOTIFY;
+            }
+            return res;
+        case AACT_NOTIFY_BACK:
+            return spiral_apps_back(app, cfg, store);
         case AACT_HOME:
             res.flags |= APP_RES_CLOSE;
             return res;

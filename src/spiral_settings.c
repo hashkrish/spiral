@@ -88,7 +88,7 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
     s->item_count = 0;
     struct spiral_setting_item *it;
 
-    /* General (14 settings) */
+    /* General (16 settings) */
     it = push_item(s, SVIEW_GENERAL, "General", "max_cells", "Max cells",
                    "Max visible cells on Home spiral (9, 25, 49, 81)", SETTING_INT, SET_GEN_MAX_CELLS, -1);
     if (it) { it->min_val = 1; it->max_val = SPIRAL_MAX_CELLS; it->step = 16; }
@@ -110,6 +110,9 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
 
     push_item(s, SVIEW_GENERAL, "General", "vim_keys", "Vim keys",
               "Move with h/j/k/l, 0/^/$ and gg/G", SETTING_BOOL, SET_GEN_VIM_KEYS, -1);
+
+    push_item(s, SVIEW_GENERAL, "General", "save_notifications", "History",
+              "Keep notifications across restarts; off deletes them", SETTING_BOOL, SET_GEN_SAVE_NOTIFICATIONS, -1);
 
     push_item(s, SVIEW_GENERAL, "General", "auto_add_apps", "Auto-add",
               "Add frequently used apps to Home automatically", SETTING_BOOL, SET_GEN_AUTO_ADD_APPS, -1);
@@ -318,6 +321,7 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
     case SET_GEN_SHOW_NUMBERS:       safe_copy(out, cap, cfg->show_numbers ? "On" : "Off"); break;
     case SET_GEN_VIM_KEYS:           safe_copy(out, cap, cfg->vim_keys ? "On" : "Off"); break;
     case SET_GEN_AUTO_ADD_APPS:      safe_copy(out, cap, cfg->auto_add_apps ? "On" : "Off"); break;
+    case SET_GEN_SAVE_NOTIFICATIONS: safe_copy(out, cap, cfg->save_notifications ? "On" : "Off"); break;
     case SET_GEN_AUTO_ADD_MIN_USES:  snprintf(out, cap, "%d use%s", cfg->auto_add_min_uses, cfg->auto_add_min_uses == 1 ? "" : "s"); break;
     case SET_GEN_FONT_FAMILY:        safe_copy(out, cap, cfg->font_family); break;
     case SET_GEN_WEATHER_FETCH:      safe_copy(out, cap, cfg->weather_fetch ? "On" : "Off"); break;
@@ -1151,6 +1155,10 @@ static unsigned step_item(struct spiral_settings *s,
         cfg->vim_keys = !cfg->vim_keys;
         chg |= SETTINGS_CHG_CONFIG;
         break;
+    case SET_GEN_SAVE_NOTIFICATIONS:
+        cfg->save_notifications = !cfg->save_notifications;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
     case SET_GEN_AUTO_ADD_APPS:
         cfg->auto_add_apps = !cfg->auto_add_apps;
         chg |= SETTINGS_CHG_CONFIG;
@@ -1866,6 +1874,7 @@ static enum spiral_ds_icon icon_for_settings_cell(const struct spiral_settings *
         case SET_GEN_CELL_GAP:           return DS_ICON_RESIZE;
         case SET_GEN_CELL_SHRINK:        return DS_ICON_RESIZE;
         case SET_GEN_AUTO_ADD_APPS:      return DS_ICON_LAUNCHER;
+        case SET_GEN_SAVE_NOTIFICATIONS: return DS_ICON_BELL;
         case SET_GEN_AUTO_ADD_MIN_USES:  return DS_ICON_LAUNCHER;
         case SET_THEME_WALLPAPER:        return DS_ICON_FILES;
         case SET_GEN_SCALE:              return DS_ICON_RESIZE;

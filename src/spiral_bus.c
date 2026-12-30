@@ -32,7 +32,9 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error) {
     struct spiral_bus *bus = data;
     const char *app, *icon, *summary, *body, *key;
     uint32_t replaces;
-    bool critical = false, has_default = false;
+    bool critical = false, has_default = false, resident = false, transient = false;
+    struct spiral_notification parsed = {0};
+    const char *label;
     int32_t timeout;
     int r = sd_bus_message_read(m, "susss", &app, &replaces, &icon, &summary, &body);
     if (r < 0) return r;
@@ -40,8 +42,10 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error) {
     r = sd_bus_message_enter_container(m, 'a', "s");
     if (r < 0) return r;
     /* actions alternate key, label */
-    for (int i = 0; (r = sd_bus_message_read(m, "s", &key)) > 0; i++) {
-        if (i % 2 == 0 && strcmp(key, "default") == 0) has_default = true;
+    while ((r = sd_bus_message_read(m, "s", &key)) > 0) {
+        if ((r = sd_bus_message_read(m, "s", &label)) <= 0) break; /* key without label */
+        if (strcmp(key, "default") == 0) has_default = true;
+        else spiral_notify_add_action(&parsed, key, label);
     }
     if (r < 0 || (r = sd_bus_message_exit_container(m)) < 0) return r;
 
@@ -56,6 +60,12 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error) {
             uint8_t urgency = 1;
             r = sd_bus_message_read(m, "v", "y", &urgency);
             critical = urgency >= 2;
+        } else if ((strcmp(key, "resident") == 0 || strcmp(key, "transient") == 0) &&
+                   contents && strcmp(contents, "b") == 0) {
+            int flag = 0;
+            r = sd_bus_message_read(m, "v", "b", &flag);
+            if (strcmp(key, "resident") == 0) resident = flag;
+            else transient = flag;
         } else {
             r = sd_bus_message_skip(m, "v");
         }
@@ -67,6 +77,14 @@ static int method_notify(sd_bus_message *m, void *data, sd_bus_error *error) {
     struct spiral_server *server = bus->server;
     uint32_t id = spiral_notify_add(&server->notify, replaces, app, summary, body,
                                     critical, has_default, time(NULL));
+    struct spiral_notification *n = spiral_notify_find(&server->notify, id);
+    if (n) {
+        memcpy(n->actions, parsed.actions, sizeof(n->actions));
+        n->action_count = parsed.action_count;
+        n->resident = resident;
+        n->transient = transient;
+        spiral_notify_copy(n->sender, sizeof(n->sender), sd_bus_message_get_sender(m));
+    }
     r = sd_bus_reply_method_return(m, "u", id);
     spiral_notifications_changed(server, id);
     return r;
@@ -99,8 +117,34 @@ static const sd_bus_vtable notify_vtable[] = {
     SD_BUS_METHOD("GetServerInformation", "", "ssss", method_information, SD_BUS_VTABLE_UNPRIVILEGED),
     SD_BUS_SIGNAL("NotificationClosed", "uu", 0),
     SD_BUS_SIGNAL("ActionInvoked", "us", 0),
+    SD_BUS_SIGNAL("ActivationToken", "us", 0),
     SD_BUS_VTABLE_END
 };
+
+static int on_name_owner_changed(sd_bus_message *m, void *data, sd_bus_error *error) {
+    struct spiral_bus *bus = data;
+    const char *name, *old_owner, *new_owner;
+    if (sd_bus_message_read(m, "sss", &name, &old_owner, &new_owner) < 0) return 0;
+    if (name[0] != ':' || new_owner[0]) return 0;
+    if (spiral_notify_sender_gone(&bus->server->notify, name)) {
+        spiral_toast_refresh(bus->server);
+        spiral_notifications_changed(bus->server, 0);
+    }
+    return 0;
+}
+
+/* Lets the sender raise its window in response (xdg-activation). */
+static void send_activation_token(struct spiral_bus *bus, const struct spiral_notify_event *ev) {
+    if (!ev->sender[0]) return;
+    const char *token = spiral_issue_activation(bus->server);
+    sd_bus_message *m = NULL;
+    if (token &&
+        sd_bus_message_new_signal(bus->user, &m, NOTIFY_PATH, NOTIFY_NAME, "ActivationToken") >= 0 &&
+        sd_bus_message_append(m, "us", ev->id, token) >= 0 &&
+        sd_bus_message_set_destination(m, ev->sender) >= 0)
+        sd_bus_send(bus->user, m, NULL);
+    sd_bus_message_unref(m);
+}
 
 /* Send queued signals and process incoming messages. */
 void spiral_bus_dispatch(struct spiral_server *server) {
@@ -111,10 +155,11 @@ void spiral_bus_dispatch(struct spiral_server *server) {
         struct spiral_notify_store *store = &server->notify;
         for (int i = 0; i < store->event_count; i++) {
             const struct spiral_notify_event *ev = &store->events[i];
-            if (ev->reason == 0)
+            if (ev->reason == 0) {
+                send_activation_token(bus, ev);
                 sd_bus_emit_signal(bus->user, NOTIFY_PATH, NOTIFY_NAME, "ActionInvoked",
-                                   "us", ev->id, "default");
-            else
+                                   "us", ev->id, ev->key);
+            } else
                 sd_bus_emit_signal(bus->user, NOTIFY_PATH, NOTIFY_NAME, "NotificationClosed",
                                    "uu", ev->id, (uint32_t)ev->reason);
         }
@@ -254,6 +299,9 @@ void spiral_bus_init(struct spiral_server *server) {
     if (sd_bus_open_user(&bus->user) >= 0) {
         if (sd_bus_add_object_vtable(bus->user, NULL, NOTIFY_PATH, NOTIFY_NAME,
                                      notify_vtable, bus) >= 0 &&
+            sd_bus_match_signal(bus->user, NULL, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                "org.freedesktop.DBus", "NameOwnerChanged",
+                                on_name_owner_changed, bus) >= 0 &&
             sd_bus_request_name(bus->user, NOTIFY_NAME, 0) >= 0) {
             bus->owns_notifications = true;
             bus->user_source = watch(server, bus->user);

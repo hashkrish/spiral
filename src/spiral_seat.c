@@ -190,7 +190,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
         return;
     }
-    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) {
+    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y,
+                                      ev->button == BTN_RIGHT)) {
         spiral_switcher_cancel(server);
         return;
     }

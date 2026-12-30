@@ -104,6 +104,16 @@ static bool init_schema(sqlite3 *db) {
         "  switches INTEGER NOT NULL DEFAULT 0,"
         "  dwell_sec REAL NOT NULL DEFAULT 0,"
         "  last_ts INTEGER NOT NULL DEFAULT 0"
+        ");"
+        "CREATE TABLE IF NOT EXISTS notifications ("
+        "  pos INTEGER PRIMARY KEY,"
+        "  id INTEGER NOT NULL,"
+        "  app TEXT NOT NULL DEFAULT '',"
+        "  summary TEXT NOT NULL DEFAULT '',"
+        "  body TEXT NOT NULL DEFAULT '',"
+        "  ts INTEGER NOT NULL DEFAULT 0,"
+        "  urgency INTEGER NOT NULL DEFAULT 1,"
+        "  read INTEGER NOT NULL DEFAULT 0"
         ");";
     char *err = NULL;
     int rc = sqlite3_exec(db, DDL, NULL, NULL, &err);
@@ -582,6 +592,85 @@ bool spiral_db_save(struct spiral_learner *l, const char *path) {
         ok = false;
     }
 
+    sqlite3_close(db);
+    return ok;
+}
+
+bool spiral_db_load_notifications(struct spiral_notify_store *s, const char *path) {
+    char db_path[SPIRAL_STR_LONG];
+    if (!s || !spiral_db_effective_path(path, db_path, sizeof(db_path))) return false;
+    sqlite3 *db = open_db(db_path);
+    if (!db) return false;
+
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT value FROM meta WHERE key = 'notify_last_id';",
+                           -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW)
+            s->last_id = (uint32_t)sqlite3_column_int64(stmt, 0);
+        sqlite3_finalize(stmt);
+    }
+    bool ok = sqlite3_prepare_v2(db,
+            "SELECT id, app, summary, body, ts, urgency, read FROM notifications "
+            "ORDER BY pos LIMIT ?1;", -1, &stmt, NULL) == SQLITE_OK;
+    if (ok) {
+        sqlite3_bind_int(stmt, 1, SPIRAL_NOTIFY_MAX);
+        s->count = 0;
+        while (s->count < SPIRAL_NOTIFY_MAX && sqlite3_step(stmt) == SQLITE_ROW) {
+            sqlite3_int64 id = sqlite3_column_int64(stmt, 0);
+            if (id <= 0 || id >= UINT32_MAX || spiral_notify_find(s, (uint32_t)id)) continue;
+            struct spiral_notification *n = &s->items[s->count++];
+            memset(n, 0, sizeof(*n));
+            n->id = (uint32_t)id;
+            spiral_notify_copy(n->app, sizeof(n->app), (const char *)sqlite3_column_text(stmt, 1));
+            spiral_notify_copy(n->summary, sizeof(n->summary), (const char *)sqlite3_column_text(stmt, 2));
+            spiral_notify_copy(n->body, sizeof(n->body), (const char *)sqlite3_column_text(stmt, 3));
+            n->when = (time_t)sqlite3_column_int64(stmt, 4);
+            n->critical = sqlite3_column_int(stmt, 5) >= 2;
+            n->read = sqlite3_column_int(stmt, 6) != 0;
+            n->restored = true;
+            if (n->id > s->last_id) s->last_id = n->id;
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(db);
+    s->dirty = false;
+    return ok;
+}
+
+bool spiral_db_save_notifications(struct spiral_notify_store *s, const char *path, bool keep) {
+    char db_path[SPIRAL_STR_LONG];
+    if (!s || !spiral_db_effective_path(path, db_path, sizeof(db_path))) return false;
+    sqlite3 *db = open_db(db_path);
+    if (!db) return false;
+
+    /* Dismissed messages should not linger in free pages. */
+    bool ok = sqlite3_exec(db, "PRAGMA secure_delete = ON; BEGIN IMMEDIATE;"
+                               "DELETE FROM notifications;", NULL, NULL, NULL) == SQLITE_OK;
+    char num[16];
+    snprintf(num, sizeof(num), "%u", s->last_id);
+    ok = ok && upsert_meta(db, "notify_last_id", num);
+    sqlite3_stmt *stmt = NULL;
+    ok = ok && sqlite3_prepare_v2(db,
+            "INSERT INTO notifications (pos, id, app, summary, body, ts, urgency, read) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);", -1, &stmt, NULL) == SQLITE_OK;
+    for (int i = 0; keep && ok && i < s->count; i++) {
+        const struct spiral_notification *n = &s->items[i];
+        if (n->transient) continue;
+        sqlite3_reset(stmt);
+        sqlite3_bind_int(stmt, 1, i);
+        sqlite3_bind_int64(stmt, 2, (sqlite3_int64)n->id);
+        sqlite3_bind_text(stmt, 3, n->app, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 4, n->summary, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 5, n->body, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(stmt, 6, (sqlite3_int64)n->when);
+        sqlite3_bind_int(stmt, 7, n->critical ? 2 : 1);
+        sqlite3_bind_int(stmt, 8, n->read);
+        ok = sqlite3_step(stmt) == SQLITE_DONE;
+    }
+    sqlite3_finalize(stmt);
+    if (ok) ok = sqlite3_exec(db, "COMMIT;", NULL, NULL, NULL) == SQLITE_OK;
+    if (ok) s->dirty = false;
+    else sqlite3_exec(db, "ROLLBACK;", NULL, NULL, NULL);
     sqlite3_close(db);
     return ok;
 }

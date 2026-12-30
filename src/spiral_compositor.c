@@ -7,6 +7,7 @@
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include "spiral_db.h"
 #include "spiral_internal.h"
 #include "spiral_session.h"
 #include "spiral_capture.h"
@@ -363,6 +364,8 @@ void spiral_reload_config(struct spiral_server *server) {
     server->last_launched_widget = remap_widget(&server->cfg, next, server->last_launched_widget);
     server->cfg = *next;
     free(next);
+    server->notify.dirty = true; /* save_notifications may have changed */
+    spiral_notifications_persist(server);
 
     bool keymap_ok = true;
     struct spiral_keyboard *kb;
@@ -415,6 +418,8 @@ void spiral_apply_settings_changes(struct spiral_server *server, unsigned chg) {
         spiral_learner_sync_widgets(&server->learner, &server->cfg);
     }
     if (chg & SETTINGS_CHG_CONFIG) {
+        server->notify.dirty = true; /* save_notifications may have changed */
+        spiral_notifications_persist(server);
         spiral_apply_output_scales(server);
         spiral_pointer_apply_config(server);
         server->auto_add_dirty = true;
@@ -832,6 +837,10 @@ int spiral_server_init(struct spiral_server *server,
 
     spiral_widgets_init(&server->widgets);
     server->widgets.notifications = &server->notify;
+    if (server->cfg.save_notifications)
+        spiral_db_load_notifications(&server->notify, server->cfg.state_path);
+    else
+        spiral_db_save_notifications(&server->notify, server->cfg.state_path, false);
     server->auth_fd = -1;
     wl_list_init(&server->layers);
     spiral_learner_init(&server->learner, &server->cfg);
@@ -955,6 +964,9 @@ void spiral_server_destroy(struct spiral_server *server) {
         spiral_record_focus_dwell(server, server->focused);
     }
     spiral_learner_save(&server->learner, server->cfg.state_path);
+    if (server->notify.dirty)
+        spiral_db_save_notifications(&server->notify, server->cfg.state_path,
+                                     server->cfg.save_notifications);
     spiral_llm_destroy(&server->llm);
     spiral_weather_finish(&server->weather);
     spiral_ui_clear_wallpaper_cache();
