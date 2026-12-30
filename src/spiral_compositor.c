@@ -6,6 +6,8 @@
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/xwayland.h>
@@ -748,6 +750,7 @@ static struct wlr_surface *surface_under_cursor(struct spiral_server *server,
 
 static void process_cursor_motion(struct spiral_server *server, uint32_t time_msec) {
     if (server->locked) return;
+    wlr_scene_node_set_position(&server->drag_tree->node, server->cursor->x, server->cursor->y);
     double sx = 0, sy = 0;
     struct wlr_surface *surface = surface_under_cursor(server, &sx, &sy);
     if (surface) {
@@ -1082,9 +1085,14 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     struct wlr_pointer_button_event *ev = data;
     if (ev->state == WL_POINTER_BUTTON_STATE_PRESSED) server->launch_session = 0;
     note_user_activity(server);
-    if (server->locked) return;
 
     bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (server->locked) {
+        /* Finish a press from before the lock. No surface has focus, so no client sees it. */
+        if (!pressed && server->seat->pointer_state.button_count > 0)
+            wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
+        return;
+    }
     if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y)) return;
 
     double sx = 0, sy = 0;
@@ -1914,6 +1922,41 @@ static void handle_request_set_selection(struct wl_listener *listener, void *dat
     wlr_seat_set_selection(server->seat, ev->source, ev->serial);
 }
 
+static void handle_request_set_primary_selection(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, request_set_primary_selection);
+    struct wlr_seat_request_set_primary_selection_event *ev = data;
+    wlr_seat_set_primary_selection(server->seat, ev->source, ev->serial);
+}
+
+static void handle_request_start_drag(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, request_start_drag);
+    struct wlr_seat_request_start_drag_event *ev = data;
+    if (!server->locked &&
+        wlr_seat_validate_pointer_grab_serial(server->seat, ev->origin, ev->serial)) {
+        wlr_seat_start_pointer_drag(server->seat, ev->drag, ev->serial);
+        return;
+    }
+    if (ev->drag->source) wlr_data_source_destroy(ev->drag->source);
+}
+
+static void handle_drag_destroy(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, drag_destroy);
+    (void)data;
+    wl_list_remove(&server->drag_destroy.link);
+    /* Focus changes are held back during a drag, so apply the current one now. */
+    spiral_restore_keyboard_focus(server);
+}
+
+static void handle_start_drag(struct wl_listener *listener, void *data) {
+    struct spiral_server *server = wl_container_of(listener, server, start_drag);
+    struct wlr_drag *drag = data;
+    server->drag_destroy.notify = handle_drag_destroy;
+    wl_signal_add(&drag->events.destroy, &server->drag_destroy);
+    wlr_scene_node_set_position(&server->drag_tree->node, server->cursor->x, server->cursor->y);
+    /* The scene removes the icon together with its surface. */
+    if (drag->icon) wlr_scene_drag_icon_create(server->drag_tree, drag->icon);
+}
+
 static bool grant_focus(struct spiral_server *server, struct spiral_toplevel *tl) {
     if (!server->launch_session || monotonic_seconds() >= server->launch_deadline ||
         server->locked ||
@@ -2058,42 +2101,92 @@ static void handle_new_xdg_toplevel(struct wl_listener *listener, void *data) {
 }
 
 struct spiral_popup {
+    struct spiral_server *server;
     struct wlr_xdg_popup *popup;
     struct wl_listener commit;
+    struct wl_listener reposition;
     struct wl_listener destroy;
 };
 
+/* Flip, slide or resize a popup, as its client allows, to keep it on screen. */
+static void unconstrain_popup(struct spiral_popup *p) {
+    struct spiral_server *server = p->server;
+    struct wlr_surface *root = p->popup->parent;
+    struct wlr_xdg_surface *xdg;
+    while ((xdg = wlr_xdg_surface_try_from_wlr_surface(root)) && xdg->role == WLR_XDG_SURFACE_ROLE_POPUP) {
+        if (!xdg->popup || !xdg->popup->parent) return;
+        root = xdg->popup->parent;
+    }
+
+    struct wlr_box box = {0};
+    struct wlr_scene_tree *tree = NULL;
+    int off_x = 0, off_y = 0;
+    if (xdg) {
+        struct spiral_output *out = primary_output(server);
+        if (out) box = out->usable;
+        tree = xdg->data;
+        /* The tree sits at the window geometry; the box is relative to the surface. */
+        off_x = xdg->geometry.x;
+        off_y = xdg->geometry.y;
+    } else {
+        struct spiral_layer *l;
+        wl_list_for_each(l, &server->layers, link) {
+            if (l->layer_surface->surface != root) continue;
+            wlr_output_layout_get_box(server->output_layout, l->layer_surface->output, &box);
+            tree = l->scene->tree;
+        }
+    }
+    if (!tree || wlr_box_empty(&box)) return;
+    int x = 0, y = 0;
+    wlr_scene_node_coords(&tree->node, &x, &y);
+    box.x += off_x - x;
+    box.y += off_y - y;
+    wlr_xdg_popup_unconstrain_from_box(p->popup, &box);
+}
+
 static void handle_popup_commit(struct wl_listener *listener, void *data) {
     struct spiral_popup *p = wl_container_of(listener, p, commit);
-    if (p->popup->base->initial_commit) wlr_xdg_surface_schedule_configure(p->popup->base);
+    if (!p->popup->base->initial_commit) return;
+    unconstrain_popup(p);
+    wlr_xdg_surface_schedule_configure(p->popup->base);
+}
+
+static void handle_popup_reposition(struct wl_listener *listener, void *data) {
+    struct spiral_popup *p = wl_container_of(listener, p, reposition);
+    unconstrain_popup(p);
 }
 
 static void handle_popup_destroy(struct wl_listener *listener, void *data) {
     struct spiral_popup *p = wl_container_of(listener, p, destroy);
     wl_list_remove(&p->commit.link);
+    wl_list_remove(&p->reposition.link);
     wl_list_remove(&p->destroy.link);
     free(p);
 }
 
 /* Attach a popup to its parent's scene tree and answer its first commit. */
-void spiral_popup_setup(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent) {
+void spiral_popup_setup(struct spiral_server *server, struct wlr_xdg_popup *popup,
+                        struct wlr_scene_tree *parent) {
     struct spiral_popup *p = calloc(1, sizeof(*p));
     if (!p) return;
+    p->server = server;
     p->popup = popup;
     popup->base->data = wlr_scene_xdg_surface_create(parent, popup->base);
     p->commit.notify = handle_popup_commit;
     wl_signal_add(&popup->base->surface->events.commit, &p->commit);
+    p->reposition.notify = handle_popup_reposition;
+    wl_signal_add(&popup->events.reposition, &p->reposition);
     p->destroy.notify = handle_popup_destroy;
     wl_signal_add(&popup->events.destroy, &p->destroy);
 }
 
 static void handle_new_xdg_popup(struct wl_listener *listener, void *data) {
-    (void)listener;
+    struct spiral_server *server = wl_container_of(listener, server, new_xdg_popup);
     struct wlr_xdg_popup *popup = data;
     if (!popup->parent) return; /* layer-shell popups are set up by spiral_layer.c */
     struct wlr_xdg_surface *parent = wlr_xdg_surface_try_from_wlr_surface(popup->parent);
     if (!parent || !parent->data) return;
-    spiral_popup_setup(popup, parent->data);
+    spiral_popup_setup(server, popup, parent->data);
 }
 
 struct spiral_decoration {
@@ -2327,6 +2420,15 @@ static int handle_refresh_timer(void *data) {
         server->last_llm_sync = now;
     }
 
+    if (spiral_weather_tick(&server->weather, &server->cfg)) {
+        refresh_widgets(server);
+        server->home_dirty = true;
+        if (server->app_visible && server->app.kind == SPIRAL_APP_WEATHER &&
+            server->app.input_mode == AINPUT_NONE)
+            spiral_apps_refresh(&server->app, &server->cfg, &server->widgets);
+        redraw(server);
+    }
+
     if (server->home_visible) {
         /* Keep the current target steady during navigation and editing. */
         if (server->active_is_keyboard || server->pointer_on_cell ||
@@ -2425,6 +2527,7 @@ int spiral_server_init(struct spiral_server *server,
     if (!compositor) return -1;
     wlr_subcompositor_create(server->wl_display);
     wlr_data_device_manager_create(server->wl_display);
+    wlr_primary_selection_v1_device_manager_create(server->wl_display);
 
     server->output_layout = wlr_output_layout_create(server->wl_display);
     wl_list_init(&server->outputs);
@@ -2448,6 +2551,7 @@ int spiral_server_init(struct spiral_server *server,
     server->layer_tree[2] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[3] = wlr_scene_tree_create(&server->scene->tree);
     server->toast_tree = wlr_scene_tree_create(&server->scene->tree);
+    server->drag_tree = wlr_scene_tree_create(&server->scene->tree);
     server->lock_tree = wlr_scene_tree_create(&server->scene->tree);
     static const float black[4] = {0, 0, 0, 1};
     server->lock_rect = wlr_scene_rect_create(server->lock_tree, 0, 0, black);
@@ -2498,6 +2602,13 @@ int spiral_server_init(struct spiral_server *server,
     wl_signal_add(&server->seat->events.request_set_cursor, &server->request_cursor);
     server->request_set_selection.notify = handle_request_set_selection;
     wl_signal_add(&server->seat->events.request_set_selection, &server->request_set_selection);
+    server->request_set_primary_selection.notify = handle_request_set_primary_selection;
+    wl_signal_add(&server->seat->events.request_set_primary_selection,
+                  &server->request_set_primary_selection);
+    server->request_start_drag.notify = handle_request_start_drag;
+    wl_signal_add(&server->seat->events.request_start_drag, &server->request_start_drag);
+    server->start_drag.notify = handle_start_drag;
+    wl_signal_add(&server->seat->events.start_drag, &server->start_drag);
 
     const char *socket = wl_display_add_socket_auto(server->wl_display);
     if (!socket) return -1;
@@ -2547,6 +2658,7 @@ void spiral_server_destroy(struct spiral_server *server) {
     }
     spiral_learner_save(&server->learner, server->cfg.state_path);
     spiral_llm_destroy(&server->llm);
+    spiral_weather_finish(&server->weather);
     spiral_ui_clear_wallpaper_cache();
 
     spiral_bus_finish(server);
@@ -2575,6 +2687,9 @@ void spiral_server_destroy(struct spiral_server *server) {
     if (server->seat) {
         wl_list_remove(&server->request_cursor.link);
         wl_list_remove(&server->request_set_selection.link);
+        wl_list_remove(&server->request_set_primary_selection.link);
+        wl_list_remove(&server->request_start_drag.link);
+        wl_list_remove(&server->start_drag.link);
         wl_list_remove(&server->new_input.link);
     }
     spiral_layer_finish(server);

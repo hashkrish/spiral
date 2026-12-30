@@ -88,7 +88,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 static void handle_popup(struct wl_listener *listener, void *data) {
     struct spiral_layer *l = wl_container_of(listener, l, new_popup);
-    spiral_popup_setup(data, l->scene->tree);
+    spiral_popup_setup(l->server, data, l->scene->tree);
 }
 
 static void handle_destroy(struct wl_listener *listener, void *data) {

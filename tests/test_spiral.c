@@ -7,6 +7,7 @@
 #include "spiral_learner.h"
 #include "spiral_search.h"
 #include "spiral_settings.h"
+#include "spiral_weather.h"
 #include "spiral_widgets.h"
 
 #include <assert.h>
@@ -1254,6 +1255,35 @@ static void test_display_settings(void) {
     printf("PASS: test_display_settings\n");
 }
 
+static void test_weather(void) {
+    char out[128];
+    assert(spiral_weather_parse("+24°C Partly cloudy\n", out, sizeof(out)));
+    assert(strcmp(out, "24°C Partly cloudy") == 0);
+    assert(spiral_weather_parse("-3°C Snow", out, sizeof(out)) && strcmp(out, "-3°C Snow") == 0);
+    assert(!spiral_weather_parse("", out, sizeof(out)));
+    assert(!spiral_weather_parse("location not found: 5°", out, sizeof(out)));
+    assert(!spiral_weather_parse("<html>°", out, sizeof(out)));
+    assert(!spiral_weather_parse("24\n°C", out, sizeof(out)));
+    assert(!spiral_weather_parse("24°C Partly cloudy", out, 8));
+
+    assert(spiral_weather_url("New York/?x", out, sizeof(out)));
+    assert(strcmp(out, "https://wttr.in/New%20York%2F%3Fx?format=%25t+%25C") == 0);
+
+    /* Off, or on without a place: nothing is started. */
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    struct spiral_weather w = {0};
+    snprintf(cfg.weather_location, sizeof(cfg.weather_location), "Chennai");
+    assert(!spiral_weather_tick(&w, &cfg) && atomic_load(&w.state) == 0);
+    cfg.weather_fetch = true;
+    snprintf(cfg.weather_location, sizeof(cfg.weather_location), "Local");
+    assert(!spiral_weather_tick(&w, &cfg) && atomic_load(&w.state) == 0);
+    cfg.weather_location[0] = '\0';
+    assert(!spiral_weather_tick(&w, &cfg) && atomic_load(&w.state) == 0);
+    spiral_weather_finish(&w);
+    printf("PASS: test_weather\n");
+}
+
 static void test_lock_settings(void) {
     struct spiral_config cfg, loaded;
     spiral_config_init_defaults(&cfg);
@@ -1334,6 +1364,7 @@ int main(void) {
     test_notifications();
     test_display_settings();
     test_lock_settings();
+    test_weather();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;
 }

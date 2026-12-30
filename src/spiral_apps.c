@@ -1,4 +1,5 @@
 #include "spiral_apps.h"
+#include "spiral_weather.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -714,7 +715,8 @@ static void build_cells(struct spiral_app_state *app,
         push_cell(app, ACELL_ACTION, AACT_WEATHER_LOC, DS_ICON_WEB, "Location",
                   cfg->weather_location[0] ? cfg->weather_location : "Local", "#7cd9f5");
         push_cell(app, ACELL_ACTION, AACT_WEATHER_FETCH, DS_ICON_REFRESH, "Auto-fetch",
-                  cfg->weather_fetch ? "On" : "Off", "#80deae");
+                  !cfg->weather_fetch ? "Off" :
+                  spiral_weather_has_location(cfg) ? "On" : "Set a location", "#80deae");
         app->cells[app->cell_count - 1].spec.has_dot = true;
         app->cells[app->cell_count - 1].spec.dot_ok = cfg->weather_fetch;
         app->cells[app->cell_count - 1].spec.muted = !cfg->weather_fetch;

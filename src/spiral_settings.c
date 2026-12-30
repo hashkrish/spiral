@@ -129,10 +129,10 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
               "Comma-separated font stack used by Pango", SETTING_STRING, SET_GEN_FONT_FAMILY, -1);
 
     push_item(s, SVIEW_GENERAL, "General", "weather_fetch", "Weather fetch",
-              "Enable background weather cache updates", SETTING_BOOL, SET_GEN_WEATHER_FETCH, -1);
+              "Get weather for Location from wttr.in every 30 minutes", SETTING_BOOL, SET_GEN_WEATHER_FETCH, -1);
 
     push_item(s, SVIEW_GENERAL, "General", "weather_location", "Location",
-              "Location label shown in the Weather widget", SETTING_STRING, SET_GEN_WEATHER_LOCATION, -1);
+              "City or place name used by the Weather widget", SETTING_STRING, SET_GEN_WEATHER_LOCATION, -1);
 
     push_item(s, SVIEW_GENERAL, "General", "notes_path", "Notes path",
               "Path to tasks file previewed by Notes widget", SETTING_STRING, SET_GEN_NOTES_PATH, -1);

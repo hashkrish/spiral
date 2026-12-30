@@ -8,6 +8,7 @@
 #include "spiral_llm.h"
 #include "spiral_search.h"
 #include "spiral_settings.h"
+#include "spiral_weather.h"
 #include "spiral_widgets.h"
 #include <stdbool.h>
 #include <time.h>
@@ -127,6 +128,10 @@ struct spiral_server {
     struct wl_listener new_input;
     struct wl_listener request_cursor;
     struct wl_listener request_set_selection;
+    struct wl_listener request_set_primary_selection;
+    struct wl_listener request_start_drag;
+    struct wl_listener start_drag;
+    struct wl_listener drag_destroy;
     struct wl_list keyboards;
 
     struct wlr_output_layout *output_layout;
@@ -150,12 +155,15 @@ struct spiral_server {
     struct spiral_app_state app;
     struct spiral_universal_search search;
     struct spiral_notify_store notify;
+    struct spiral_weather weather;
 
     /* Scene order, bottom to top: background and bottom layers, app_tree,
-     * x_popup_tree, overlay_tree, top and overlay layers, toast_tree, lock_tree. */
+     * x_popup_tree, overlay_tree, top and overlay layers, toast_tree,
+     * drag_tree, lock_tree. */
     struct wlr_scene_tree *layer_tree[4];
     struct wlr_scene_tree *x_popup_tree;
     struct wlr_scene_tree *toast_tree;
+    struct wlr_scene_tree *drag_tree; /* follows the cursor */
     struct wlr_scene_tree *lock_tree;
 
     struct wlr_layer_shell_v1 *layer_shell;
@@ -243,7 +251,8 @@ void spiral_fit_toplevel(struct spiral_server *server, struct spiral_toplevel *t
 void spiral_update_visibility(struct spiral_server *server);
 void spiral_restore_keyboard_focus(struct spiral_server *server);
 void spiral_keyboard_enter(struct spiral_server *server, struct wlr_surface *surface);
-void spiral_popup_setup(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent);
+void spiral_popup_setup(struct spiral_server *server, struct wlr_xdg_popup *popup,
+                        struct wlr_scene_tree *parent);
 void spiral_set_scene_buffer(struct spiral_server *server, struct wlr_scene_buffer **node,
                              struct wlr_scene_tree *tree, struct wlr_buffer *buf,
                              int x, int y, int w, int h);

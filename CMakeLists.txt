@@ -55,6 +55,7 @@ add_library(spiral_core STATIC
     src/spiral_apps.c
     src/spiral_search.c
     src/spiral_notify.c
+    src/spiral_weather.c
 )
 
 target_include_directories(spiral_core PUBLIC

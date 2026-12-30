@@ -110,6 +110,7 @@ Spiral provides `org.freedesktop.Notifications` on the session bus. New notifica
 - **X11 apps:** run through Xwayland, which starts on first use.
 - **Layer-shell:** on-screen keyboards, pickers and similar surfaces work. Spiral's Home covers the `background` and `bottom` layers.
 - **Multiple monitors:** Spiral's interface and app windows use the first monitor. The lock screen covers all of them.
+- **Copy, paste and drag:** drag-and-drop works within an app, and middle-click pastes selected text. To drag to another window, press **Alt+Tab** while holding the button.
 - **Wallpaper:** built in, under **Settings → Theme → Wallpaper**.
 
 ## Built-in widgets
@@ -128,7 +129,7 @@ Spiral includes thirteen widgets and shows up to nine by default. Press **+** on
 | **Network** | Check the active interface, IPv4 address, hostname, DNS, and Bluetooth status. |
 | **Notifications** | Read, search and dismiss notifications, or silence popups. |
 | **Media** | Control playback with `playerctl` and volume with `wpctl`. |
-| **Weather** | View cached weather, edit the location, or update the weather note manually. |
+| **Weather** | View the weather for a place you name, or write the weather note yourself. |
 | **Settings** | Adjust layout, theme, widgets, and model settings. |
 | **Spiral AI** | Describe what you want to do to influence tile priorities. |
 
@@ -156,6 +157,10 @@ In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value
 | `[theme]` | `blur` | `16` | Wallpaper blur behind tiles from 0 to 40. |
 
 To pick a wallpaper, open **Settings → Theme → Wallpaper** or right-click an image in **Files**. Right-click the Wallpaper setting to type a path instead.
+
+### Weather
+
+Set **Weather → Location** to a city or place name, then turn on **Auto-fetch**. Spiral gets the current weather from [wttr.in](https://wttr.in) every 30 minutes, which sends the location to that service. It is off by default, and nothing is fetched while the location is blank. A fetch replaces a note you wrote with **Set Note**. The keys are `weather_fetch` and `weather_location` under `[general]`.
 
 ### Keyboard
 
