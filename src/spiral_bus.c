@@ -22,6 +22,7 @@ struct spiral_bus {
     struct wl_event_source *user_source;
     struct wl_event_source *system_source;
     struct wl_event_source *sleep_timer;
+    char *session_path;
     int inhibit_fd; /* logind delay lock, held so we can lock before sleeping */
     bool owns_notifications;
     bool dispatching;
@@ -173,6 +174,7 @@ static int on_prepare_sleep(sd_bus_message *m, void *data, sd_bus_error *error) 
         else release_inhibitor(bus);
     } else {
         bus->server->last_input_ts = time(NULL);
+        spiral_power_activity(bus->server);
         take_inhibitor(bus);
     }
     return 0;
@@ -193,11 +195,48 @@ static void watch_session_lock(struct spiral_bus *bus) {
     if (session &&
         sd_bus_call_method(bus->system, LOGIN_NAME, LOGIN_PATH, LOGIN_NAME ".Manager",
                            "GetSession", NULL, &reply, "s", session) >= 0 &&
-        sd_bus_message_read(reply, "o", &path) >= 0)
+        sd_bus_message_read(reply, "o", &path) >= 0) {
+        bus->session_path = strdup(path);
         sd_bus_match_signal(bus->system, NULL, LOGIN_NAME, path, LOGIN_NAME ".Session",
                             "Lock", on_lock_signal, bus);
+    }
     sd_bus_message_unref(reply);
     free(id);
+}
+
+static int on_call_reply(sd_bus_message *m, struct spiral_bus *bus, const char *title) {
+    const sd_bus_error *error = sd_bus_message_get_error(m);
+    if (!error) return 0;
+    const char *why = error->message ? error->message : error->name;
+    wlr_log(WLR_ERROR, "%s: %s", title, why);
+    if (!bus->server->locked) spiral_toast_message(bus->server, title, why, true);
+    return 0;
+}
+
+static int on_brightness_reply(sd_bus_message *m, void *data, sd_bus_error *ret) {
+    return on_call_reply(m, data, "Brightness failed");
+}
+
+static int on_power_reply(sd_bus_message *m, void *data, sd_bus_error *ret) {
+    return on_call_reply(m, data, "Power action failed");
+}
+
+bool spiral_bus_set_brightness(struct spiral_server *server, const char *name, uint32_t value) {
+    struct spiral_bus *bus = server->bus;
+    if (!bus || !bus->system) return false;
+    const char *path = bus->session_path ? bus->session_path : LOGIN_PATH "/session/auto";
+    return sd_bus_call_method_async(bus->system, NULL, LOGIN_NAME, path, LOGIN_NAME ".Session",
+                                    "SetBrightness", on_brightness_reply, bus,
+                                    "ssu", "backlight", name, value) >= 0;
+}
+
+/* method is Suspend, Reboot or PowerOff; interactive lets polkit ask. */
+bool spiral_bus_power(struct spiral_server *server, const char *method) {
+    struct spiral_bus *bus = server->bus;
+    if (!bus || !bus->system) return false;
+    return sd_bus_call_method_async(bus->system, NULL, LOGIN_NAME, LOGIN_PATH,
+                                    LOGIN_NAME ".Manager", method, on_power_reply, bus,
+                                    "b", 1) >= 0;
 }
 
 static struct wl_event_source *watch(struct spiral_server *server, sd_bus *bus) {
@@ -247,6 +286,7 @@ void spiral_bus_finish(struct spiral_server *server) {
     if (bus->system_source) wl_event_source_remove(bus->system_source);
     sd_bus_flush_close_unref(bus->user);
     sd_bus_flush_close_unref(bus->system);
+    free(bus->session_path);
     free(bus);
     server->bus = NULL;
 }

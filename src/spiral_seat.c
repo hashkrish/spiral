@@ -132,6 +132,7 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_motion);
     struct wlr_pointer_motion_event *ev = data;
     note_user_activity(server);
+    spiral_power_wake(server);
     double dx = ev->delta_x, dy = ev->delta_y;
     if (!spiral_pointer_motion(server, ev->time_msec, &dx, &dy, ev->unaccel_dx, ev->unaccel_dy))
         return; /* pointer locked */
@@ -144,6 +145,7 @@ static void handle_cursor_motion_absolute(struct wl_listener *listener, void *da
     struct spiral_server *server = wl_container_of(listener, server, cursor_motion_absolute);
     struct wlr_pointer_motion_absolute_event *ev = data;
     note_user_activity(server);
+    spiral_power_wake(server);
     double lx, ly;
     wlr_cursor_absolute_to_layout_coords(server->cursor, &ev->pointer->base, ev->x, ev->y, &lx, &ly);
     double dx = lx - server->cursor->x, dy = ly - server->cursor->y;
@@ -160,6 +162,11 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
     note_user_activity(server);
 
     bool pressed = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
+    if (pressed && spiral_power_wake(server)) {
+        spiral_power_swallow(server, ev->button, true);
+        return;
+    }
+    if (!pressed && spiral_power_release(server, ev->button, true)) return;
     if (server->locked) {
         /* Finish a press from before the lock. No surface has focus, so no client sees it. */
         if (!pressed && server->seat->pointer_state.button_count > 0)
@@ -342,7 +349,7 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_axis);
     struct wlr_pointer_axis_event *ev = data;
     note_user_activity(server);
-    if (server->locked) return;
+    if (spiral_power_wake(server) || server->locked) return;
     double sx = 0, sy = 0;
     if (surface_under_cursor(server, &sx, &sy)) {
         double factor = spiral_pointer_scroll_factor(server, ev);
@@ -380,6 +387,16 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
     if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         server->launch_session = 0;
         note_user_activity(server);
+        if (spiral_power_wake(server)) {
+            spiral_power_swallow(server, ev->keycode, false);
+            return;
+        }
+    } else if (spiral_power_release(server, ev->keycode, false)) {
+        return;
+    }
+    if (spiral_mediakeys_key(server, kb, ev->keycode, ev->state == WL_KEYBOARD_KEY_STATE_PRESSED,
+                             syms, nsyms)) return;
+    if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         for (int i = 0; i < nsyms; i++) {
             if (spiral_handle_keybinding(server, mods, syms[i])) {
                 handled = true;
@@ -397,6 +414,7 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
 static void handle_keyboard_destroy(struct wl_listener *listener, void *data) {
     struct spiral_keyboard *kb = wl_container_of(listener, kb, destroy);
     (void)data;
+    spiral_mediakeys_keyboard_destroyed(kb->server, kb);
     wl_list_remove(&kb->modifiers.link);
     wl_list_remove(&kb->key.link);
     wl_list_remove(&kb->destroy.link);

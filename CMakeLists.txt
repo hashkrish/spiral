@@ -45,6 +45,17 @@ add_custom_command(
     COMMENT "Generating wlr-layer-shell-unstable-v1-protocol.h"
 )
 
+# wlroots' output power header includes this generated one; the XML is vendored.
+set(OUTPUT_POWER_XML "${CMAKE_CURRENT_SOURCE_DIR}/protocols/wlr-output-power-management-unstable-v1.xml")
+set(OUTPUT_POWER_PROTOCOL_H "${CMAKE_CURRENT_BINARY_DIR}/wlr-output-power-management-unstable-v1-protocol.h")
+
+add_custom_command(
+    OUTPUT "${OUTPUT_POWER_PROTOCOL_H}"
+    COMMAND ${WAYLAND_SCANNER} server-header "${OUTPUT_POWER_XML}" "${OUTPUT_POWER_PROTOCOL_H}"
+    DEPENDS "${OUTPUT_POWER_XML}"
+    COMMENT "Generating wlr-output-power-management-unstable-v1-protocol.h"
+)
+
 add_library(spiral_core STATIC
     src/spiral_layout.c
     src/spiral_config.c
@@ -57,6 +68,7 @@ add_library(spiral_core STATIC
     src/spiral_search.c
     src/spiral_notify.c
     src/spiral_weather.c
+    src/spiral_osd.c
 )
 
 target_include_directories(spiral_core PUBLIC
@@ -122,8 +134,11 @@ add_library(spiral_server OBJECT
     src/spiral_toast.c
     src/spiral_bus.c
     src/spiral_session.c
+    src/spiral_mediakeys.c
+    src/spiral_power.c
     "${XDG_SHELL_PROTOCOL_H}"
     "${LAYER_SHELL_PROTOCOL_H}"
+    "${OUTPUT_POWER_PROTOCOL_H}"
 )
 
 target_include_directories(spiral_server PUBLIC

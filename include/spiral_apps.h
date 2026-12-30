@@ -35,7 +35,10 @@ enum spiral_app_result_flags {
     APP_RES_REFRESH_SYS    = 1 << 3,
     APP_RES_OPEN           = 1 << 4,
     APP_RES_LOCK           = 1 << 5,
-    APP_RES_NOTIFY         = 1 << 6
+    APP_RES_NOTIFY         = 1 << 6,
+    APP_RES_SUSPEND        = 1 << 7,
+    APP_RES_REBOOT         = 1 << 8,
+    APP_RES_POWEROFF       = 1 << 9
 };
 
 struct spiral_app_result {
@@ -104,6 +107,10 @@ struct spiral_app_state {
 
     char status_msg[SPIRAL_STR_MED];
     bool status_is_error;
+
+    /* Restart and Shut down wait for a second activation */
+    int confirm_action;
+    time_t confirm_until;
 
     /* Clock stopwatch */
     bool sw_running;

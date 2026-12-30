@@ -283,6 +283,11 @@ void spiral_apply_app_result(struct spiral_server *server, struct spiral_app_res
         spiral_refresh_widgets(server);
     }
     if (res.flags & APP_RES_LOCK) spiral_lock(server);
+    const char *power = res.flags & APP_RES_SUSPEND ? "Suspend" :
+                        res.flags & APP_RES_REBOOT ? "Reboot" :
+                        res.flags & APP_RES_POWEROFF ? "PowerOff" : NULL;
+    if (power && !spiral_bus_power(server, power))
+        spiral_toast_message(server, "Power action unavailable", "No logind connection.", true);
     if (res.flags & APP_RES_NOTIFY) {
         spiral_refresh_widgets(server);
         spiral_notifications_changed(server, 0);
@@ -704,11 +709,14 @@ static int handle_refresh_timer(void *data) {
     }
 
     time_t now = time(NULL);
-    if (idle_inhibited(server)) {
+    /* Inhibitors are ignored while locked: nothing they cover is visible. */
+    if (!server->locked && idle_inhibited(server)) {
         server->last_input_ts = server->is_idle ? server->last_input_ts : now;
-    } else if (server->session && !server->locked && server->cfg.lock_after_min > 0 &&
-               difftime(now, server->last_input_ts) >= server->cfg.lock_after_min * 60.0) {
-        spiral_lock(server);
+    } else {
+        if (server->session && !server->locked && server->cfg.lock_after_min > 0 &&
+            difftime(now, server->last_input_ts) >= server->cfg.lock_after_min * 60.0)
+            spiral_lock(server);
+        spiral_power_tick(server, now);
     }
     if (server->locked) spiral_redraw(server); /* keep the lock screen clock current */
     if (!server->is_idle && server->last_input_ts > 0 &&
@@ -866,6 +874,7 @@ int spiral_server_init(struct spiral_server *server,
     if (spiral_window_init(server)) return -1;
 
     spiral_seat_init(server);
+    spiral_power_init(server);
 
     const char *socket = wl_display_add_socket_auto(server->wl_display);
     if (!socket) return -1;
@@ -919,6 +928,8 @@ void spiral_server_destroy(struct spiral_server *server) {
     spiral_weather_finish(&server->weather);
     spiral_ui_clear_wallpaper_cache();
 
+    spiral_power_finish(server);
+    spiral_mediakeys_finish(server);
     spiral_bus_finish(server);
     spiral_toast_finish(server);
     spiral_lock_finish(server);

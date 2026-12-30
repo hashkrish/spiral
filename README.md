@@ -115,6 +115,9 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 | Cycle open windows | `Alt+Tab` |
 | Close the focused window | `Alt+C` or `Super+C` |
 | Lock the screen | `Super+L` or `Ctrl+Alt+L` |
+| Volume, mute, mic mute | Media keys (`wpctl`; raising stops at 100%) |
+| Play, pause, next, previous, stop | Media keys (`playerctl`) |
+| Screen brightness | Brightness keys (logind; never fully off) |
 | Reload the config file | `Super+Shift+R` or `Alt+Shift+R` |
 | Open notifications | `Super+N` |
 | Quit Spiral | `Alt+Shift+Q` or `Super+Shift+Q` |
@@ -124,7 +127,11 @@ Type in the center tile. Nonmatching tiles disappear and the first match is high
 
 ### Screen lock
 
-Press **Super+L** or **Ctrl+Alt+L**, or open **System → Lock**. Type your password and press **Enter**. In a session started from a TTY or display manager, Spiral also locks after 10 idle minutes (**Settings → General → Lock after**, 0 to disable), before the system suspends, and on `loginctl lock-session`. Video players that inhibit idling keep the screen unlocked.
+Press **Super+L** or **Ctrl+Alt+L**, or open **System → Lock**. Type your password and press **Enter**. In a session started from a TTY or display manager, Spiral also locks after 10 idle minutes (**Settings → General → Lock after**, 0 to disable), before the system suspends, and on `loginctl lock-session`. Video players that inhibit idling keep the screen unlocked. Volume, mute, play/pause and brightness keys keep working on the lock screen; mic mute, next, previous and stop do not.
+
+### Display power
+
+In a session started from a TTY or display manager, displays turn off after 15 idle minutes (**Settings → General → Screen off**, 0 to disable), or about 30 seconds after input stops once the screen is locked. Any key, button or pointer movement turns them back on; that key or button press does nothing else. Windows stay where they are. Idle inhibitors apply as for locking. External tools such as `wlopm` can switch displays through `wlr-output-power-management`.
 
 The password is checked by PAM in a separate process, using `/etc/pam.d/spiral` if it exists and the `login` service otherwise. Failed attempts count toward your system's lockout policy. If you can't unlock, switch to another TTY with **Ctrl+Alt+F3** and end the Spiral process. Spiral has its own lock screen and does not support external lockers such as swaylock or hyprlock.
 
@@ -154,7 +161,7 @@ Spiral includes thirteen widgets and shows up to nine by default. Press **+** on
 | **Web** | Open the browser and manage bookmarks. |
 | **Notes** | Add or edit tasks in the center tile. Toggle completion with `+` or right-click. Delete with `d` or middle-click. |
 | **Clock** | Check local time and UTC, run a stopwatch, or open a calendar. |
-| **System** | Check CPU, memory, battery, disk usage, uptime, and kernel version. Launch `btop` or `top`. |
+| **System** | Check CPU, memory, battery, disk usage, uptime, and kernel version. Launch `btop` or `top`. Lock, suspend, restart or shut down through logind; restart and shut down need a second press within a few seconds. |
 | **Network** | Check the active interface, IPv4 address, hostname, DNS, and Bluetooth status. |
 | **Notifications** | Read, search and dismiss notifications, or silence popups. |
 | **Media** | Control playback with `playerctl` and volume with `wpctl`. |
@@ -179,6 +186,7 @@ In Settings, press **Enter** to toggle a switch, cycle a choice, or edit a value
 | `[general]` | `show_numbers` | `false` | Show position labels on the first nine tiles. |
 | `[general]` | `scale` | `0` | Display scale. 0 is Auto, or 0.5–3. |
 | `[general]` | `lock_after_min` | `10` | Idle minutes before locking (0–240, 0 never). |
+| `[general]` | `screen_off_min` | `15` | Idle minutes before displays turn off (0–240, 0 never). |
 | `[general]` | `vim_keys` | `false` | Enable Vim motions (`h/j/k/l`, `0/^/$`, `gg/G`). |
 | `[theme]` | `cell_shape` | `rounded` | `rounded`, `square`, `squircle`, `circle`, `diamond`, `hexagon`, or `octagon`. |
 | `[theme]` | `wallpaper` | Unset | Image path, including paths starting with `~/`. |

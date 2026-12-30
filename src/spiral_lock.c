@@ -35,6 +35,8 @@ void spiral_lock_geometry(struct spiral_server *server) {
 void spiral_lock(struct spiral_server *server) {
     if (server->locked) return;
     server->locked = true;
+    server->awake_since = time(NULL);
+    spiral_mediakeys_stop(server);
     server->lock_failed = false;
     wipe_password(server);
     server->launch_session = 0;

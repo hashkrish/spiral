@@ -64,6 +64,8 @@ enum spiral_ds_icon {
     DS_ICON_UP_DIR,
     DS_ICON_BELL,
     DS_ICON_LOCK,
+    DS_ICON_SUSPEND,
+    DS_ICON_POWER,
     DS_ICON_MOUSE
 };
 

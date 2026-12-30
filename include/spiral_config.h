@@ -135,6 +135,7 @@ struct spiral_config {
     int auto_add_min_uses; /* Opens/focus switches (or minutes of dwell) before auto-adding [1..20] */
     double scale;       /* Output scale: 0 = auto, or [0.5..3.0] */
     int lock_after_min; /* Lock after this many idle minutes; 0 = never */
+    int screen_off_min; /* Displays off after this many idle minutes; 0 = never */
     bool weather_fetch;
     char weather_location[SPIRAL_STR_SMALL];
     char state_path[SPIRAL_STR_LONG];
@@ -162,6 +163,9 @@ enum spiral_cell_shape spiral_cell_shape_from_str(const char *s);
 const char *spiral_cell_shape_to_str(enum spiral_cell_shape shape);
 double spiral_normalize_scale(double scale);
 int spiral_normalize_lock_after(int minutes);
+int spiral_normalize_screen_off(int minutes);
+/* Idle seconds before the displays turn off; 0 = never. About 30 s when locked. */
+int spiral_screen_off_after(int screen_off_min, bool locked);
 int spiral_normalize_repeat_rate(int rate);
 int spiral_normalize_repeat_delay(int delay_ms);
 double spiral_normalize_sensitivity(double v);

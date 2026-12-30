@@ -1,3 +1,4 @@
+#include "spiral_osd.h"
 #include "spiral_apps.h"
 #include "spiral_config.h"
 #include "spiral_input.h"
@@ -467,9 +468,9 @@ static void test_settings_search_and_editing(void) {
 
     /* Navigate into General -> 21-cell spiral containing max_cells, cell_size, cell_gap, cell_shrink, show_numbers, vim_keys & auto_add settings */
     spiral_settings_set_view(&st, &cfg, SVIEW_GENERAL, -1);
-    assert(st.cell_count == 21);
+    assert(st.cell_count == 22);
     spiral_settings_compute_layout(&st, &cfg, 1280, 800);
-    assert(st.layout.cell_count == 21);
+    assert(st.layout.cell_count == 22);
 
     /* Vim motions are off by default (opt-in) and toggle from Settings */
     assert(cfg.vim_keys == false);
@@ -697,7 +698,7 @@ static void test_design_system_essential_apps(void) {
     assert(screen.tile_count == 9);
 
     spiral_apps_open(&app, SPIRAL_APP_SYSTEM, &cfg, &store);
-    assert(app.cell_count == 9);
+    assert(app.cell_count == 12);
     spiral_apps_open(&app, SPIRAL_APP_MEDIA, &cfg, &store);
     assert(app.cell_count == 9);
     struct spiral_app_result mres = spiral_apps_activate_rank(&app, &cfg, &store, 1);
@@ -1301,6 +1302,115 @@ static void test_lock_settings(void) {
     printf("PASS: test_lock_settings\n");
 }
 
+static void test_media_keys(void) {
+    assert(spiral_media_key_for_sym(XKB_KEY_XF86AudioRaiseVolume) == MKEY_VOL_UP);
+    assert(spiral_media_key_for_sym(XKB_KEY_XF86AudioMicMute) == MKEY_MIC_MUTE);
+    assert(spiral_media_key_for_sym(XKB_KEY_XF86MonBrightnessDown) == MKEY_BRIGHT_DOWN);
+    assert(spiral_media_key_for_sym(XKB_KEY_a) == MKEY_NONE);
+    assert(spiral_media_key_allowed_locked(MKEY_MUTE) && spiral_media_key_allowed_locked(MKEY_PLAY));
+    assert(!spiral_media_key_allowed_locked(MKEY_MIC_MUTE) && !spiral_media_key_allowed_locked(MKEY_NEXT));
+    assert(spiral_media_key_repeats(MKEY_VOL_DOWN) && !spiral_media_key_repeats(MKEY_MUTE));
+    assert(strstr(SPIRAL_CMD_VOL_UP, "-l 1.0"));
+
+    int pct = 0;
+    bool muted = true;
+    assert(spiral_parse_volume("Volume: 0.45\n", &pct, &muted) && pct == 45 && !muted);
+    assert(spiral_parse_volume("Volume: 1.00 [MUTED]\n", &pct, &muted) && pct == 100 && muted);
+    assert(!spiral_parse_volume("", &pct, &muted) && !spiral_parse_volume("Volume: x", &pct, &muted));
+
+    assert(spiral_brightness_step(500, 1000, 1) == 550);
+    assert(spiral_brightness_step(990, 1000, 1) == 1000);
+    assert(spiral_brightness_step(20, 1000, -1) == 10);
+    assert(spiral_brightness_step(1, 7, -1) == 1);
+    assert(spiral_brightness_step(0, 7, 1) == 1);
+    assert(spiral_brightness_step(5, 0, 1) == 0);
+
+    char root[] = "/tmp/spiral_test_bl_XXXXXX";
+    assert(mkdtemp(root));
+    const char *devs[][2] = {{"raw0", "raw"}, {"fw0", "firmware"}, {"plat0", "platform"}};
+    char path[512], name[64];
+    long cur = 0, max = 0;
+    assert(!spiral_backlight_read(root, name, sizeof(name), &cur, &max));
+    for (int i = 0; i < 3; i++) {
+        const char *files[][2] = {{"type", devs[i][1]}, {"brightness", "40"}, {"max_brightness", "100"}};
+        snprintf(path, sizeof(path), "%s/%s", root, devs[i][0]);
+        assert(mkdir(path, 0700) == 0);
+        for (int j = 0; j < 3; j++) {
+            snprintf(path, sizeof(path), "%s/%s/%s", root, devs[i][0], files[j][0]);
+            FILE *fp = fopen(path, "w");
+            assert(fp);
+            fprintf(fp, "%s\n", files[j][1]);
+            fclose(fp);
+        }
+    }
+    assert(spiral_backlight_read(root, name, sizeof(name), &cur, &max));
+    assert(strcmp(name, "fw0") == 0 && cur == 40 && max == 100);
+    for (int i = 0; i < 3; i++) {
+        const char *files[] = {"type", "brightness", "max_brightness"};
+        for (int j = 0; j < 3; j++) {
+            snprintf(path, sizeof(path), "%s/%s/%s", root, devs[i][0], files[j]);
+            unlink(path);
+        }
+        snprintf(path, sizeof(path), "%s/%s", root, devs[i][0]);
+        rmdir(path);
+    }
+    rmdir(root);
+    printf("PASS: test_media_keys\n");
+}
+
+static int cell_titled(const struct spiral_app_state *app, const char *title) {
+    for (int i = 0; i < app->cell_count; i++) {
+        if (strcmp(app->cells[i].spec.title, title) == 0) return i;
+    }
+    return -1;
+}
+
+/* Only the emitted result is checked: nothing here talks to logind. */
+static void test_power_actions(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    static struct spiral_widget_store store;
+    static struct spiral_app_state app;
+    spiral_apps_open(&app, SPIRAL_APP_SYSTEM, &cfg, &store);
+    int lock = cell_titled(&app, "Lock"), suspend = cell_titled(&app, "Suspend");
+    int restart = cell_titled(&app, "Restart"), off = cell_titled(&app, "Shut down");
+    assert(lock > 0 && suspend > 0 && restart > 0 && off > 0);
+    const unsigned power = APP_RES_SUSPEND | APP_RES_REBOOT | APP_RES_POWEROFF;
+
+    assert(spiral_apps_activate_rank(&app, &cfg, &store, suspend).flags == APP_RES_SUSPEND);
+
+    assert(!(spiral_apps_activate_rank(&app, &cfg, &store, restart).flags & power));
+    assert(strcmp(app.cells[restart].spec.title, "Press again") == 0);
+    assert(strcmp(app.cells[restart].spec.subline, "to restart") == 0);
+    assert(spiral_apps_activate_rank(&app, &cfg, &store, restart).flags == APP_RES_REBOOT);
+    assert(strcmp(app.cells[restart].spec.title, "Restart") == 0);
+
+    /* A different tile disarms the first. */
+    spiral_apps_activate_rank(&app, &cfg, &store, restart);
+    assert(!(spiral_apps_activate_rank(&app, &cfg, &store, off).flags & power));
+    assert(strcmp(app.cells[restart].spec.title, "Restart") == 0);
+    assert(!(spiral_apps_activate_rank(&app, &cfg, &store, restart).flags & power));
+
+    /* So does time. */
+    spiral_apps_activate_rank(&app, &cfg, &store, off);
+    app.confirm_until = time(NULL) - 1;
+    assert(!(spiral_apps_activate_rank(&app, &cfg, &store, off).flags & power));
+    assert(spiral_apps_activate_rank(&app, &cfg, &store, off).flags == APP_RES_POWEROFF);
+
+    assert(cfg.screen_off_min == 15);
+    assert(spiral_screen_off_after(15, false) == 900 && spiral_screen_off_after(15, true) == 30);
+    assert(spiral_screen_off_after(0, false) == 0 && spiral_screen_off_after(0, true) == 0);
+    assert(spiral_normalize_screen_off(-1) == 0 && spiral_normalize_screen_off(999) == 240);
+    const char *tmp = "/tmp/spiral_test_screen.conf";
+    cfg.screen_off_min = 45;
+    assert(spiral_config_save(&cfg, tmp));
+    struct spiral_config loaded;
+    spiral_config_init_defaults(&loaded);
+    assert(spiral_config_load(&loaded, tmp) && loaded.screen_off_min == 45);
+    unlink(tmp);
+    printf("PASS: test_power_actions\n");
+}
+
 static xkb_keysym_t keymap_sym(struct xkb_keymap *keymap, const char *key) {
     const xkb_keysym_t *syms = NULL;
     xkb_keycode_t code = xkb_keymap_key_by_name(keymap, key);
@@ -1494,6 +1604,8 @@ int main(void) {
     test_display_settings();
     test_lock_settings();
     test_weather();
+    test_media_keys();
+    test_power_actions();
     printf("\nAll Spiral unit tests passed!\n");
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "spiral_apps.h"
+#include "spiral_osd.h"
 #include "spiral_weather.h"
 
 #include <ctype.h>
@@ -35,8 +36,13 @@ enum app_action_id {
     AACT_WEB_ADD,
     AACT_LOCK,
     AACT_NOTIFY_DND,
-    AACT_NOTIFY_CLEAR
+    AACT_NOTIFY_CLEAR,
+    AACT_SUSPEND,
+    AACT_RESTART,
+    AACT_POWEROFF
 };
+
+#define CONFIRM_SEC 5
 
 static void safe_copy(char *dst, size_t cap, const char *src) {
     if (!dst || cap == 0) return;
@@ -653,6 +659,17 @@ static void build_cells(struct spiral_app_state *app,
         push_cell(app, ACELL_INFO, 0, DS_ICON_SETTINGS, app->sys_kernel, "Kernel", "#bba4ff");
         push_cell(app, ACELL_ACTION, AACT_EXTERNAL, DS_ICON_TERMINAL, "Monitor", "Open btop", "#89d2ff");
         push_cell(app, ACELL_ACTION, AACT_LOCK, DS_ICON_LOCK, "Lock", "Super+L", "#ffca79");
+        push_cell(app, ACELL_ACTION, AACT_SUSPEND, DS_ICON_SUSPEND, "Suspend", "Sleep", "#bba4ff");
+        for (int a = AACT_RESTART; a <= AACT_POWEROFF; a++) {
+            bool restart = a == AACT_RESTART;
+            bool armed = app->confirm_action == a && now <= app->confirm_until;
+            push_cell(app, ACELL_ACTION, a, restart ? DS_ICON_REFRESH : DS_ICON_POWER,
+                      armed ? "Press again" : restart ? "Restart" : "Shut down",
+                      armed ? (restart ? "to restart" : "to shut down")
+                            : (restart ? "Reboot" : "Power off"),
+                      restart ? "#ffab81" : "#ff8a8a");
+            app->cells[app->cell_count - 1].spec.is_alert = armed;
+        }
         push_cell(app, ACELL_ACTION, AACT_HOME, DS_ICON_BACK, "Home", "Return", "#89d2ff");
         break;
     }
@@ -1296,8 +1313,29 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
         return res;
     }
 
+    time_t pressed_at = time(NULL);
+    bool confirmed = cell.kind == ACELL_ACTION && app->confirm_action == cell.value &&
+                     pressed_at <= app->confirm_until;
+    if (app->confirm_action) {
+        app->confirm_action = 0;
+        build_cells(app, cfg, store);
+    }
+
     if (cell.kind == ACELL_ACTION) {
         switch (cell.value) {
+        case AACT_SUSPEND:
+            res.flags |= APP_RES_SUSPEND;
+            return res;
+        case AACT_RESTART:
+        case AACT_POWEROFF:
+            if (confirmed) {
+                res.flags |= cell.value == AACT_RESTART ? APP_RES_REBOOT : APP_RES_POWEROFF;
+            } else {
+                app->confirm_action = cell.value;
+                app->confirm_until = pressed_at + CONFIRM_SEC;
+                build_cells(app, cfg, store);
+            }
+            return res;
         case AACT_LOCK:
             res.flags |= APP_RES_LOCK;
             return res;
@@ -1357,27 +1395,27 @@ struct spiral_app_result spiral_apps_activate_rank(struct spiral_app_state *app,
             app->input_len = 0;
             return res;
         case AACT_MEDIA_PLAY:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "playerctl play-pause");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_PLAY);
             res.flags |= APP_RES_EXEC | APP_RES_REFRESH_SYS;
             return res;
         case AACT_MEDIA_NEXT:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "playerctl next");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_NEXT);
             res.flags |= APP_RES_EXEC | APP_RES_REFRESH_SYS;
             return res;
         case AACT_MEDIA_PREV:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "playerctl previous");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_PREV);
             res.flags |= APP_RES_EXEC | APP_RES_REFRESH_SYS;
             return res;
         case AACT_MEDIA_VOL_UP:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_VOL_UP);
             res.flags |= APP_RES_EXEC;
             return res;
         case AACT_MEDIA_VOL_DOWN:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_VOL_DOWN);
             res.flags |= APP_RES_EXEC;
             return res;
         case AACT_MEDIA_MUTE:
-            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
+            safe_copy(res.exec_cmd, sizeof(res.exec_cmd), SPIRAL_CMD_MUTE);
             res.flags |= APP_RES_EXEC;
             return res;
         case AACT_FILES_UP: {

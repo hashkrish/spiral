@@ -30,7 +30,9 @@
 
 struct spiral_server;
 struct spiral_bus;
+struct spiral_mediakeys;
 struct wlr_idle_inhibit_manager_v1;
+struct wlr_output_power_manager_v1;
 struct wlr_layer_shell_v1;
 struct wlr_layer_surface_v1;
 struct wlr_xwayland;
@@ -47,6 +49,7 @@ struct spiral_output {
     int width;
     int height;
     struct wlr_box usable; /* Area left after layer-shell exclusive zones */
+    bool powered_off; /* by Spiral: idle or output power protocol */
 };
 
 struct spiral_toplevel {
@@ -190,6 +193,14 @@ struct spiral_server {
     int auth_fd; /* -1 unless a password check is running */
     struct wl_event_source *auth_source;
 
+    /* Display power (spiral_power.c) and media keys (spiral_mediakeys.c) */
+    struct wlr_output_power_manager_v1 *power_manager;
+    struct wl_listener power_set_mode;
+    struct wl_listener session_active;
+    uint32_t swallowed[8]; /* presses that only woke the screen */
+    time_t awake_since; /* restarts the screen-off countdown only, not the lock timer */
+    struct spiral_mediakeys *mediakeys;
+
     struct spiral_bus *bus;
     struct wlr_scene_buffer *toast_node;
     struct wl_event_source *toast_timer;
@@ -291,5 +302,26 @@ void spiral_toast_finish(struct spiral_server *server);
 void spiral_bus_init(struct spiral_server *server);
 void spiral_bus_dispatch(struct spiral_server *server);
 void spiral_bus_finish(struct spiral_server *server);
+/* Asynchronous logind calls; false if there is no system bus to ask. */
+bool spiral_bus_set_brightness(struct spiral_server *server, const char *name, uint32_t value);
+bool spiral_bus_power(struct spiral_server *server, const char *method);
+
+/* spiral_mediakeys.c */
+bool spiral_mediakeys_key(struct spiral_server *server, const struct spiral_keyboard *kb,
+                          uint32_t keycode, bool pressed,
+                          const uint32_t *syms, int nsyms);
+void spiral_mediakeys_stop(struct spiral_server *server);
+void spiral_mediakeys_keyboard_destroyed(struct spiral_server *server,
+                                         const struct spiral_keyboard *kb);
+void spiral_mediakeys_finish(struct spiral_server *server);
+
+/* spiral_power.c */
+void spiral_power_init(struct spiral_server *server);
+void spiral_power_finish(struct spiral_server *server);
+bool spiral_power_wake(struct spiral_server *server);
+void spiral_power_activity(struct spiral_server *server);
+void spiral_power_tick(struct spiral_server *server, time_t now);
+void spiral_power_swallow(struct spiral_server *server, uint32_t code, bool button);
+bool spiral_power_release(struct spiral_server *server, uint32_t code, bool button);
 
 #endif /* SPIRAL_COMPOSITOR_H */

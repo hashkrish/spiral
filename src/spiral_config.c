@@ -205,6 +205,16 @@ int spiral_normalize_lock_after(int minutes) {
     return minutes < 0 ? 0 : minutes > 240 ? 240 : minutes;
 }
 
+int spiral_normalize_screen_off(int minutes) {
+    return minutes < 0 ? 0 : minutes > 240 ? 240 : minutes;
+}
+
+int spiral_screen_off_after(int screen_off_min, bool locked) {
+    int min = spiral_normalize_screen_off(screen_off_min);
+    if (!min) return 0;
+    return locked ? 30 : min * 60;
+}
+
 int spiral_normalize_repeat_rate(int rate) {
     return rate < 0 ? 0 : rate > 200 ? 200 : rate;
 }
@@ -358,6 +368,7 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
     cfg->auto_add_min_uses = 3;
     cfg->scale = 0.0;
     cfg->lock_after_min = 10;
+    cfg->screen_off_min = 15;
     cfg->weather_fetch = false;
     copy_str(cfg->weather_location, sizeof(cfg->weather_location), "");
     copy_str(cfg->font_family, sizeof(cfg->font_family), "Adwaita Sans, Noto Sans, Sans");
@@ -618,6 +629,7 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
             }
             else if (strcmp(key, "scale") == 0) cfg->scale = spiral_normalize_scale(atof(val));
             else if (strcmp(key, "lock_after_min") == 0) cfg->lock_after_min = spiral_normalize_lock_after(atoi(val));
+            else if (strcmp(key, "screen_off_min") == 0) cfg->screen_off_min = spiral_normalize_screen_off(atoi(val));
             else if (strcmp(key, "font_family") == 0) copy_str(cfg->font_family, sizeof(cfg->font_family), val);
             else if (strcmp(key, "weather_fetch") == 0) cfg->weather_fetch = parse_bool(val, false);
             else if (strcmp(key, "weather_location") == 0) copy_str(cfg->weather_location, sizeof(cfg->weather_location), val);
@@ -737,6 +749,7 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "font_family = %s\n", cfg->font_family);
     fprintf(fp, "scale = %.2f\n", spiral_normalize_scale(cfg->scale));
     fprintf(fp, "lock_after_min = %d\n", spiral_normalize_lock_after(cfg->lock_after_min));
+    fprintf(fp, "screen_off_min = %d\n", spiral_normalize_screen_off(cfg->screen_off_min));
     fprintf(fp, "weather_fetch = %s\n", cfg->weather_fetch ? "true" : "false");
     fprintf(fp, "weather_location = %s\n", cfg->weather_location);
     fprintf(fp, "notes_path = %s\n", cfg->notes_path);

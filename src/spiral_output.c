@@ -15,6 +15,7 @@ static void handle_output_frame(struct wl_listener *listener, void *data) {
     struct spiral_output *out = wl_container_of(listener, out, frame);
     struct spiral_server *server = out->server;
     (void)data;
+    if (!out->wlr_output->enabled) return;
 
     spiral_render_buffers_if_dirty(server);
     wlr_scene_output_commit(out->scene_output, NULL);
@@ -82,6 +83,14 @@ static void handle_output_destroy(struct wl_listener *listener, void *data) {
     wl_list_remove(&out->link);
     free(out);
     spiral_layers_output_destroyed(server, wlr_output);
+    /* Unplugging while the screens are off must not leave the rest dark. */
+    struct spiral_output *other;
+    wl_list_for_each(other, &server->outputs, link) {
+        if (other->powered_off) {
+            spiral_power_activity(server);
+            break;
+        }
+    }
 }
 
 static void handle_new_output(struct wl_listener *listener, void *data) {
@@ -122,6 +131,7 @@ static void handle_new_output(struct wl_listener *listener, void *data) {
 
     spiral_apply_output_scales(server); /* mode is now current, so density is known */
     outputs_changed(server);
+    spiral_power_activity(server);
 }
 
 void spiral_output_init(struct spiral_server *server) {
