@@ -111,6 +111,7 @@ Spiral provides `org.freedesktop.Notifications` on the session bus. New notifica
 - **Layer-shell:** on-screen keyboards, pickers and similar surfaces work. Spiral's Home covers the `background` and `bottom` layers.
 - **Multiple monitors:** Spiral's interface and app windows use the first monitor. The lock screen covers all of them.
 - **Copy, paste and drag:** drag-and-drop works within an app, and middle-click pastes selected text. To drag to another window, press **Alt+Tab** while holding the button.
+- **Clipboard managers:** tools such as `cliphist` and `wl-clipboard` work in the background. This means any Wayland app you run can read the clipboard without being focused.
 - **Wallpaper:** built in, under **Settings → Theme → Wallpaper**.
 
 ## Built-in widgets

@@ -3,6 +3,8 @@
 #include <sys/wait.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/backend/session.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_idle_inhibit_v1.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -2528,6 +2530,9 @@ int spiral_server_init(struct spiral_server *server,
     wlr_subcompositor_create(server->wl_display);
     wlr_data_device_manager_create(server->wl_display);
     wlr_primary_selection_v1_device_manager_create(server->wl_display);
+    /* Clipboard managers use the clipboard without focus; older ones need the wlr version. */
+    wlr_ext_data_control_manager_v1_create(server->wl_display, 1);
+    wlr_data_control_manager_v1_create(server->wl_display);
 
     server->output_layout = wlr_output_layout_create(server->wl_display);
     wl_list_init(&server->outputs);
