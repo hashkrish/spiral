@@ -864,6 +864,7 @@ int spiral_server_init(struct spiral_server *server,
     server->overlay_tree = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[2] = wlr_scene_tree_create(&server->scene->tree);
     server->layer_tree[3] = wlr_scene_tree_create(&server->scene->tree);
+    server->ime_tree = wlr_scene_tree_create(&server->scene->tree);
     server->toast_tree = wlr_scene_tree_create(&server->scene->tree);
     server->drag_tree = wlr_scene_tree_create(&server->scene->tree);
     server->lock_tree = wlr_scene_tree_create(&server->scene->tree);
@@ -879,6 +880,7 @@ int spiral_server_init(struct spiral_server *server,
 
     spiral_seat_init(server);
     spiral_power_init(server);
+    spiral_ime_init(server);
 
     const char *socket = wl_display_add_socket_auto(server->wl_display);
     if (!socket) return -1;
@@ -944,6 +946,7 @@ void spiral_server_destroy(struct spiral_server *server) {
     if (server->refresh_timer) wl_event_source_remove(server->refresh_timer);
     if (server->save_timer) wl_event_source_remove(server->save_timer);
     if (server->wl_display) wl_display_destroy_clients(server->wl_display);
+    spiral_ime_finish(server);
     spiral_seat_finish(server);
     spiral_window_finish(server);
     spiral_layer_finish(server);

@@ -74,4 +74,9 @@ int spiral_row_edge_rank(const struct spiral_layout *layout, int count, int rank
 /* Return spiral rank at screen point (px, py), or -1 if outside any cell. */
 int spiral_hit_test(const struct spiral_layout *layout, double px, double py);
 
+/* Top-left of a w x h popup under a text cursor, flipped above it when there is
+ * no room below, and kept inside the output box (ox, oy, ow, oh). */
+void spiral_popup_place(int ox, int oy, int ow, int oh, int cx, int cy, int ch,
+                        int w, int h, int *x, int *y);
+
 #endif /* SPIRAL_LAYOUT_H */

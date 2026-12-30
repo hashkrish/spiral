@@ -158,6 +158,27 @@ Spiral provides `org.freedesktop.Notifications` on the session bus. New notifica
 - **Clipboard managers:** tools such as `cliphist` and `wl-clipboard` work in the background. This means any Wayland app you run can read the clipboard without being focused.
 - **Wallpaper:** built in, under **Settings → Theme → Wallpaper**.
 
+### Typing in other languages
+
+Spiral supports input methods such as fcitx5 and IBus for Chinese, Japanese, Korean and Indic typing in application windows. Install your input method and its engines, then start it with Spiral:
+
+```sh
+./build/spiral --startup 'fcitx5 -d'
+```
+
+For IBus, use `--startup 'sh -c "ibus-daemon -dr && exec /usr/lib/ibus/ibus-wayland"'` (the path varies by distribution). `--startup` runs one command; to start more than one program, put them in a script.
+
+Native Wayland apps that support `text-input-v3` (GTK 3 and 4, and many others) need no environment variables. For Qt apps and X11 apps, set these before starting Spiral so that everything it launches inherits them (replace `fcitx` with `ibus` for IBus):
+
+```sh
+export QT_IM_MODULE=fcitx
+export XMODIFIERS=@im=fcitx
+export GTK_IM_MODULE=fcitx   # only for X11 (XWayland) GTK apps
+```
+
+- **Privacy:** an input method sees what you type into text fields and can type into applications, and Spiral cannot tell a real one from any other program. Only one can be connected at a time, and **any Wayland client you run can take that place if it is free.** Virtual keyboard input is accepted only from the connected input method, so tools such as `wtype` do not work. Nothing typed on the lock screen reaches the input method.
+- **Spiral's own screens:** search, notes, prompts and settings do not use the input method. They accept non-Latin text from a keyboard layout, for example `kb_layout = us,in` with `kb_variant = ,tam`.
+
 ## Built-in widgets
 
 Spiral includes thirteen widgets and shows up to nine by default. Press **+** on Home to make room for more, or use **/** to find a widget that's out of view.

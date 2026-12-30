@@ -125,6 +125,7 @@ add_library(spiral_server OBJECT
     src/spiral_compositor.c
     src/spiral_seat.c
     src/spiral_pointer.c
+    src/spiral_ime.c
     src/spiral_keys.c
     src/spiral_window.c
     src/spiral_output.c

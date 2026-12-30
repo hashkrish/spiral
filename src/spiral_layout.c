@@ -447,3 +447,15 @@ int spiral_row_edge_rank(const struct spiral_layout *l, int count, int rank, int
     }
     return best;
 }
+
+void spiral_popup_place(int ox, int oy, int ow, int oh, int cx, int cy, int ch,
+                        int w, int h, int *x, int *y) {
+    int px = cx, py = cy + ch;
+    if (py + h > oy + oh && cy - h >= oy) py = cy - h;
+    if (px + w > ox + ow) px = ox + ow - w;
+    if (py + h > oy + oh) py = oy + oh - h;
+    if (px < ox) px = ox;
+    if (py < oy) py = oy;
+    *x = px;
+    *y = py;
+}

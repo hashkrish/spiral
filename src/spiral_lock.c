@@ -49,6 +49,7 @@ void spiral_lock(struct spiral_server *server) {
     }
     spiral_toast_hide(server);
     spiral_capture_drop_windows(server);
+    spiral_ime_lock(server);
     wlr_seat_pointer_end_grab(server->seat);
     wlr_seat_keyboard_end_grab(server->seat);
     wlr_seat_keyboard_clear_focus(server->seat);

@@ -33,6 +33,7 @@ struct spiral_bus;
 struct spiral_mediakeys;
 struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_ext_image_capture_source_v1;
+struct spiral_ime;
 struct wlr_idle_inhibit_manager_v1;
 struct wlr_output_power_manager_v1;
 struct wlr_layer_shell_v1;
@@ -94,6 +95,8 @@ struct spiral_layer {
     struct wl_listener new_popup;
 };
 
+#define SPIRAL_KEY_BYTES 96 /* one bit per evdev keycode, up to KEY_CNT */
+
 struct spiral_keyboard {
     struct wl_list link;
     struct spiral_server *server;
@@ -101,6 +104,7 @@ struct spiral_keyboard {
     struct wl_listener modifiers;
     struct wl_listener key;
     struct wl_listener destroy;
+    uint8_t ime_keys[SPIRAL_KEY_BYTES]; /* presses sent to the input method */
 };
 
 struct spiral_server {
@@ -168,10 +172,11 @@ struct spiral_server {
     struct spiral_weather weather;
 
     /* Scene order, bottom to top: background and bottom layers, app_tree,
-     * x_popup_tree, overlay_tree, top and overlay layers, toast_tree,
-     * drag_tree, lock_tree. */
+     * x_popup_tree, overlay_tree, top and overlay layers, ime_tree (input
+     * method popups), toast_tree, drag_tree, lock_tree. */
     struct wlr_scene_tree *layer_tree[4];
     struct wlr_scene_tree *x_popup_tree;
+    struct wlr_scene_tree *ime_tree;
     struct wlr_scene_tree *toast_tree;
     struct wlr_scene_tree *drag_tree; /* follows the cursor */
     struct wlr_scene_tree *lock_tree;
@@ -207,6 +212,7 @@ struct spiral_server {
     time_t awake_since; /* restarts the screen-off countdown only, not the lock timer */
     struct spiral_mediakeys *mediakeys;
 
+    struct spiral_ime *ime;
     struct spiral_bus *bus;
     struct wlr_scene_buffer *toast_node;
     struct wl_event_source *toast_timer;
@@ -290,6 +296,15 @@ bool spiral_layer_takes_keyboard(const struct spiral_layer *layer);
 /* spiral_xwayland.c */
 void spiral_xwayland_init(struct spiral_server *server, struct wlr_compositor *compositor);
 void spiral_xwayland_finish(struct spiral_server *server);
+
+/* spiral_ime.c: input method relay and its virtual keyboard */
+void spiral_ime_init(struct spiral_server *server);
+void spiral_ime_finish(struct spiral_server *server);
+bool spiral_ime_grabbing(const struct spiral_server *server); /* keys go to the method */
+void spiral_ime_send_key(struct spiral_server *server, struct wlr_keyboard *kb,
+                         const struct wlr_keyboard_key_event *ev);
+bool spiral_ime_modifiers(struct spiral_server *server, struct wlr_keyboard *kb);
+void spiral_ime_lock(struct spiral_server *server);
 
 /* spiral_lock.c */
 void spiral_lock(struct spiral_server *server);

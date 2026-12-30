@@ -1,3 +1,4 @@
+#include <wlr/types/wlr_input_method_v2.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include "spiral_internal.h"
@@ -185,7 +186,9 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             if (l->layer_surface->surface == root && l->layer_surface->current.keyboard_interactive)
                 clicked = l;
         }
+        /* Picking a candidate must not move focus away from the text field. */
         if (clicked != server->layer_focus &&
+            !(root && wlr_input_popup_surface_v2_try_from_wlr_surface(root)) &&
             !(server->layer_focus && spiral_layer_takes_keyboard(server->layer_focus))) {
             server->layer_focus = clicked;
             spiral_restore_keyboard_focus(server);
@@ -369,6 +372,7 @@ static void handle_cursor_frame(struct wl_listener *listener, void *data) {
 static void handle_keyboard_modifiers(struct wl_listener *listener, void *data) {
     struct spiral_keyboard *kb = wl_container_of(listener, kb, modifiers);
     (void)data;
+    if (spiral_ime_modifiers(kb->server, kb->wlr_keyboard)) return;
     wlr_seat_set_keyboard(kb->server->seat, kb->wlr_keyboard);
     wlr_seat_keyboard_notify_modifiers(kb->server->seat, &kb->wlr_keyboard->modifiers);
 }
@@ -405,7 +409,21 @@ static void handle_keyboard_key(struct wl_listener *listener, void *data) {
         }
     }
 
+    /* A release goes to the input method if its press did. */
+    uint8_t *held = &kb->ime_keys[(ev->keycode / 8) % SPIRAL_KEY_BYTES];
+    uint8_t bit = 1 << (ev->keycode % 8);
+    if (ev->state == WL_KEYBOARD_KEY_STATE_RELEASED && (*held & bit)) {
+        *held &= ~bit;
+        spiral_ime_send_key(server, kb->wlr_keyboard, ev);
+        return;
+    }
+
     if (!handled && !server->locked && (server->layer_focus || spiral_app_view(server))) {
+        if (ev->state == WL_KEYBOARD_KEY_STATE_PRESSED && spiral_ime_grabbing(server)) {
+            *held |= bit;
+            spiral_ime_send_key(server, kb->wlr_keyboard, ev);
+            return;
+        }
         wlr_seat_set_keyboard(server->seat, kb->wlr_keyboard);
         wlr_seat_keyboard_notify_key(server->seat, ev->time_msec, ev->keycode, ev->state);
     }

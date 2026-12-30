@@ -1602,7 +1602,60 @@ static void test_pointer_config(void) {
     printf("test_pointer_config passed\n");
 }
 
+static void test_popup_place(void) {
+    int x, y;
+    spiral_popup_place(0, 0, 800, 600, 100, 50, 20, 200, 80, &x, &y);
+    assert(x == 100 && y == 70);
+    spiral_popup_place(0, 0, 800, 600, 700, 570, 20, 200, 80, &x, &y);
+    assert(x == 600 && y == 490); /* flipped above the cursor, pulled left */
+    spiral_popup_place(800, 0, 800, 100, 790, 40, 20, 200, 300, &x, &y);
+    assert(x == 800 && y == 0); /* larger than the space: pinned to the output */
+    printf("PASS: test_popup_place\n");
+}
+
+/* Indic XKB layouts type into Spiral's editors; backspace removes a character. */
+static void test_indic_input(void) {
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    snprintf(cfg.input.kb_layout, sizeof(cfg.input.kb_layout), "in");
+    snprintf(cfg.input.kb_variant, sizeof(cfg.input.kb_variant), "tam");
+    bool fell_back = true;
+    struct xkb_keymap *keymap = spiral_input_compile_keymap(&cfg.input, &fell_back);
+    assert(keymap && !fell_back);
+    char ch[8];
+    assert(xkb_keysym_to_utf8(keymap_sym(keymap, "AC08"), ch, sizeof(ch)) == 4);
+    assert((unsigned char)ch[0] == 0xe0); /* a Tamil code point, three bytes */
+    xkb_keymap_unref(keymap);
+
+    struct spiral_settings st;
+    spiral_settings_init(&st, &cfg);
+    struct spiral_universal_search us;
+    spiral_search_init(&us);
+    spiral_search_open(&us, &cfg, &st);
+    spiral_search_append(&us, &cfg, &st, "\xe0\xae\x95");
+    spiral_search_append(&us, &cfg, &st, ch);
+    assert(us.query_len == 6);
+    spiral_search_backspace(&us, &cfg, &st);
+    assert(!strcmp(us.query, "\xe0\xae\x95"));
+    spiral_search_close(&us);
+
+    struct spiral_widget_store store;
+    spiral_widgets_init(&store);
+    struct spiral_app_state app = {0};
+    cfg.notes_path[0] = '\0';
+    spiral_apps_open(&app, SPIRAL_APP_NOTES, &cfg, &store);
+    spiral_apps_begin_search(&app);
+    spiral_apps_input_append(&app, &cfg, &store, "\xe0\xae\x95");
+    spiral_apps_input_append(&app, &cfg, &store, ch);
+    spiral_apps_input_backspace(&app, &cfg, &store);
+    assert(!strcmp(app.search_query, "\xe0\xae\x95"));
+    spiral_apps_close(&app);
+    printf("PASS: test_indic_input\n");
+}
+
 int main(void) {
+    test_popup_place();
+    test_indic_input();
     test_session_export();
     test_screenshot_dir();
     test_pointer_config();
