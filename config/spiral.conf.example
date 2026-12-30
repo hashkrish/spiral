@@ -47,6 +47,21 @@ weather_fetch = false
 # Key repeats per second (0-200, 0 disables) and delay before repeating (100-2000 ms)
 repeat_rate = 25
 repeat_delay = 450
+# Mouse and touchpad (also in Settings -> Input). Hyprland's touchpad {} keys are flat here.
+# Pointer speed -1.0..1.0
+sensitivity = 0.0
+# Blank for the device default, flat, or adaptive
+accel_profile =
+natural_scroll = false
+left_handed = false
+# Scroll speed multipliers 0.1..10
+scroll_factor = 1.0
+touchpad_natural_scroll = false
+tap_to_click = true
+disable_while_typing = true
+touchpad_scroll_factor = 1.0
+# Two-finger press is right click, three-finger press is middle
+clickfinger_behavior = false
 
 [llm]
 # provider: ollama | openai | codex | pi | claude | none

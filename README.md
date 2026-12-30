@@ -8,7 +8,7 @@ Spiral is a Wayland compositor for Linux built on `wlroots-0.20`. Essentials are
 
 You'll need a C11 compiler, glibc 2.34 or newer, CMake 3.16 or newer, `pkg-config`, POSIX threads, `wayland-scanner`, and `wayland-protocols`. Install the development files for these libraries, listed by their `pkg-config` names.
 
-- **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`
+- **Wayland and input** — `wlroots-0.20`, `wayland-server`, `xkbcommon`, `libinput`
 - **Rendering** — `cairo`, `pangocairo`, `pixman-1`
 - **Data and networking** — `sqlite3`, `json-c`, `libcurl` 7.85 or newer
 - **Session** — `pam`, `libsystemd`, `xcb`, `xcb-icccm`, and Xwayland at runtime for X11 apps
@@ -211,6 +211,27 @@ kb_options = ctrl:nocaps
 | `repeat_delay` | `450` | Milliseconds before a held key repeats (100–2000). |
 
 The settings apply to Spiral and every app in it. Press **Super+Shift+R** after editing. If the layout cannot be loaded, Spiral shows a notification and uses the default keymap. Spiral shortcuts follow the active layout, so switch to a Latin layout to use letter shortcuts.
+
+### Mouse and touchpad
+
+These keys also live in `[input]` and in **Settings → Input**, where changes apply at once. Hyprland nests touchpad options in `touchpad {}`; Spiral uses flat keys instead.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `sensitivity` | `0` | Pointer speed, -1.0 to 1.0. |
+| `accel_profile` | Device default | Blank, `flat`, or `adaptive`. |
+| `natural_scroll` | `false` | Natural scrolling for mice. |
+| `left_handed` | `false` | Swap primary and secondary buttons. |
+| `scroll_factor` | `1.0` | Mouse scroll multiplier, 0.1 to 10. |
+| `touchpad_natural_scroll` | `false` | Natural scrolling for touchpads. |
+| `tap_to_click` | `true` | Tap the touchpad to click. |
+| `disable_while_typing` | `true` | Ignore the touchpad while typing. |
+| `touchpad_scroll_factor` | `1.0` | Touchpad scroll multiplier, 0.1 to 10. |
+| `clickfinger_behavior` | `false` | Two-finger press is right click, three-finger press is middle. |
+
+Device settings apply to hardware Spiral drives through libinput, and only where the device supports them. Inside another desktop session, the host controls the devices and only the scroll factors apply.
+
+Games and remote desktops can lock or confine the pointer and read relative motion. This works only for the focused window. Press **F9** to get the pointer back; the lock screen releases it too.
 
 ### Automatic app shortcuts
 

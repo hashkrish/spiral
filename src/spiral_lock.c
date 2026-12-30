@@ -48,6 +48,7 @@ void spiral_lock(struct spiral_server *server) {
     wlr_seat_pointer_end_grab(server->seat);
     wlr_seat_keyboard_end_grab(server->seat);
     wlr_seat_keyboard_clear_focus(server->seat);
+    spiral_pointer_update(server); /* release any pointer lock or confinement */
     wlr_seat_pointer_clear_focus(server->seat);
     wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
     wlr_scene_node_set_enabled(&server->lock_tree->node, true);

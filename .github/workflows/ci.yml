@@ -17,7 +17,7 @@ jobs:
         run: >
           pacman -Syu --noconfirm --needed
           cmake pkgconf git
-          wlroots0.20 wayland wayland-protocols libxkbcommon
+          wlroots0.20 wayland wayland-protocols libxkbcommon libinput
           cairo pango pixman gdk-pixbuf2 ttf-dejavu
           json-c curl sqlite pam systemd-libs
           libxcb xcb-util-wm xorg-xwayland

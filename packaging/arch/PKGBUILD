@@ -9,7 +9,7 @@ url="https://github.com/hashkrish/spiral"
 license=('custom:unlicensed')
 depends=(
     'cairo' 'curl' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'harfbuzz' 'json-c' 'libxcb'
-    'libxkbcommon' 'pam' 'pango' 'pixman' 'sqlite' 'systemd-libs' 'wayland'
+    'libinput' 'libxkbcommon' 'pam' 'pango' 'pixman' 'sqlite' 'systemd-libs' 'wayland'
     'wlroots0.20' 'xcb-util-wm'
 )
 makedepends=('cmake' 'git' 'pkgconf' 'wayland-protocols')

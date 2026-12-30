@@ -9,6 +9,7 @@ find_package(Threads REQUIRED)
 
 pkg_check_modules(WLR REQUIRED wlroots-0.20)
 pkg_check_modules(WAYLAND_SERVER REQUIRED wayland-server)
+pkg_check_modules(LIBINPUT REQUIRED libinput)
 pkg_check_modules(XKBCOMMON REQUIRED xkbcommon)
 pkg_check_modules(CAIRO REQUIRED cairo)
 pkg_check_modules(PANGOCAIRO REQUIRED pangocairo)
@@ -110,6 +111,7 @@ add_library(spiral_server OBJECT
     src/spiral_render.c
     src/spiral_compositor.c
     src/spiral_seat.c
+    src/spiral_pointer.c
     src/spiral_keys.c
     src/spiral_window.c
     src/spiral_output.c
@@ -129,6 +131,7 @@ target_include_directories(spiral_server PUBLIC
     ${CMAKE_CURRENT_BINARY_DIR}
     ${WLR_INCLUDE_DIRS}
     ${WAYLAND_SERVER_INCLUDE_DIRS}
+    ${LIBINPUT_INCLUDE_DIRS}
     ${XKBCOMMON_INCLUDE_DIRS}
     ${CAIRO_INCLUDE_DIRS}
     ${PANGOCAIRO_INCLUDE_DIRS}
@@ -152,6 +155,7 @@ target_link_libraries(spiral_server PUBLIC
     spiral_core
     ${WLR_LIBRARIES}
     ${WAYLAND_SERVER_LIBRARIES}
+    ${LIBINPUT_LIBRARIES}
     ${XKBCOMMON_LIBRARIES}
     ${CAIRO_LIBRARIES}
     ${PANGOCAIRO_LIBRARIES}

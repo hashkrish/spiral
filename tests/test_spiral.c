@@ -449,12 +449,12 @@ static void test_settings_search_and_editing(void) {
     spiral_settings_init(&st, &cfg);
     assert(st.item_count > 50);
 
-    /* Root view is a 9-cell spiral */
+    /* Root view: hub, five categories and four actions */
     assert(st.view == SVIEW_ROOT);
-    assert(st.cell_count == 9);
+    assert(st.cell_count == 10);
     assert(st.cells[0].kind == SCELL_HUB);
     spiral_settings_compute_layout(&st, &cfg, 1280, 800);
-    assert(st.layout.cell_count == 9);
+    assert(st.layout.cell_count == 10);
 
     /* Navigate into LLM & AI -> 9-cell spiral */
     spiral_settings_set_view(&st, &cfg, SVIEW_LLM, -1);
@@ -1391,8 +1391,91 @@ static void test_session_export(void) {
     printf("test_session_export passed\n");
 }
 
+static void test_pointer_config(void) {
+    char tmp[] = "/tmp/spiral_test_pointer.conf";
+    struct spiral_config cfg;
+    spiral_config_init_defaults(&cfg);
+    assert(cfg.input.sensitivity == 0.0 && cfg.input.accel_profile == ACCEL_PROFILE_DEFAULT);
+    assert(!cfg.input.natural_scroll && !cfg.input.left_handed && !cfg.input.clickfinger_behavior);
+    assert(!cfg.input.touchpad_natural_scroll && cfg.input.tap_to_click && cfg.input.disable_while_typing);
+    assert(cfg.input.scroll_factor == 1.0 && cfg.input.touchpad_scroll_factor == 1.0);
+
+    FILE *fp = fopen(tmp, "w");
+    assert(fp);
+    fputs("[input]\nsensitivity = 5\naccel_profile = flat\nnatural_scroll = true\n"
+          "left_handed = true\nscroll_factor = 0\ntouchpad_natural_scroll = true\n"
+          "tap_to_click = false\ndisable_while_typing = false\n"
+          "touchpad_scroll_factor = 99\nclickfinger_behavior = true\n", fp);
+    fclose(fp);
+    assert(spiral_config_load(&cfg, tmp));
+    assert(cfg.input.sensitivity == 1.0 && cfg.input.accel_profile == ACCEL_PROFILE_FLAT);
+    assert(cfg.input.scroll_factor == SPIRAL_SCROLL_FACTOR_MIN);
+    assert(cfg.input.touchpad_scroll_factor == SPIRAL_SCROLL_FACTOR_MAX);
+    assert(spiral_normalize_sensitivity(-7) == -1.0 && spiral_normalize_sensitivity(NAN) == 0.0);
+    assert(spiral_normalize_scroll_factor(NAN) == 1.0);
+    assert(spiral_accel_profile_from_str("bogus") == ACCEL_PROFILE_DEFAULT);
+
+    assert(spiral_config_save(&cfg, tmp));
+    struct spiral_config cfg2;
+    spiral_config_init_defaults(&cfg2);
+    assert(spiral_config_load(&cfg2, tmp));
+    assert(cfg2.input.sensitivity == 1.0 && cfg2.input.accel_profile == ACCEL_PROFILE_FLAT);
+    assert(cfg2.input.natural_scroll && cfg2.input.left_handed && cfg2.input.clickfinger_behavior);
+    assert(cfg2.input.touchpad_natural_scroll && !cfg2.input.tap_to_click && !cfg2.input.disable_while_typing);
+    assert(cfg2.input.scroll_factor == SPIRAL_SCROLL_FACTOR_MIN);
+    assert(cfg2.input.touchpad_scroll_factor == SPIRAL_SCROLL_FACTOR_MAX);
+
+    /* A blank profile survives a round trip as the device default. */
+    cfg2.input.accel_profile = ACCEL_PROFILE_DEFAULT;
+    assert(spiral_config_save(&cfg2, tmp));
+    cfg.input.accel_profile = ACCEL_PROFILE_FLAT;
+    assert(spiral_config_load(&cfg, tmp));
+    assert(cfg.input.accel_profile == ACCEL_PROFILE_DEFAULT);
+
+    /* Settings: Input view, toggles, steps and editor. */
+    spiral_config_init_defaults(&cfg);
+    snprintf(cfg.config_path, sizeof(cfg.config_path), "%s", tmp);
+    static struct spiral_settings st;
+    spiral_settings_init(&st, &cfg);
+    spiral_settings_set_view(&st, &cfg, SVIEW_INPUT, -1);
+    assert(st.cell_count == 12); /* hub, ten settings, Back */
+
+    spiral_settings_set_search(&st, &cfg, "tap_to_click");
+    assert(st.match_count == 1);
+    assert(spiral_settings_activate_rank(&st, &cfg, 1) & SETTINGS_CHG_CONFIG);
+    assert(!cfg.input.tap_to_click);
+
+    spiral_settings_set_search(&st, &cfg, "accel_profile");
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(cfg.input.accel_profile == ACCEL_PROFILE_FLAT);
+    spiral_settings_step_rank(&st, &cfg, 1, -1);
+    assert(cfg.input.accel_profile == ACCEL_PROFILE_DEFAULT);
+
+    spiral_settings_set_search(&st, &cfg, "sensitivity");
+    spiral_settings_step_rank(&st, &cfg, 1, -1);
+    assert(fabs(cfg.input.sensitivity + 0.1) < 1e-9);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    assert(st.editing && strcmp(st.edit_buf, "-0.10") == 0);
+    spiral_settings_step_edit(&st, &cfg, +1);
+    spiral_settings_step_edit(&st, &cfg, +1);
+    assert(spiral_settings_commit_edit(&st, &cfg) & SETTINGS_CHG_CONFIG);
+    assert(fabs(cfg.input.sensitivity - 0.1) < 1e-9);
+
+    spiral_settings_set_search(&st, &cfg, "touchpad_scroll_factor");
+    assert(st.match_count == 1);
+    spiral_settings_activate_rank(&st, &cfg, 1);
+    snprintf(st.edit_buf, sizeof(st.edit_buf), "fast");
+    assert(spiral_settings_commit_edit(&st, &cfg) == SETTINGS_CHG_NONE && st.status_is_error);
+    snprintf(st.edit_buf, sizeof(st.edit_buf), "2.5");
+    spiral_settings_commit_edit(&st, &cfg);
+    assert(cfg.input.touchpad_scroll_factor == 2.5 && cfg.input.scroll_factor == 1.0);
+    unlink(tmp);
+    printf("test_pointer_config passed\n");
+}
+
 int main(void) {
     test_session_export();
+    test_pointer_config();
     test_input_config();
     test_cli_providers();
     test_security_boundaries();

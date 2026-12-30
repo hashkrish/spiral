@@ -213,6 +213,27 @@ int spiral_normalize_repeat_delay(int delay_ms) {
     return delay_ms < 100 ? 100 : delay_ms > 2000 ? 2000 : delay_ms;
 }
 
+double spiral_normalize_sensitivity(double v) {
+    if (v != v) return 0.0;
+    return v < -1.0 ? -1.0 : v > 1.0 ? 1.0 : v;
+}
+
+double spiral_normalize_scroll_factor(double v) {
+    if (v != v) return 1.0;
+    return v < SPIRAL_SCROLL_FACTOR_MIN ? SPIRAL_SCROLL_FACTOR_MIN
+           : v > SPIRAL_SCROLL_FACTOR_MAX ? SPIRAL_SCROLL_FACTOR_MAX : v;
+}
+
+enum spiral_accel_profile spiral_accel_profile_from_str(const char *s) {
+    if (s && strcasecmp(s, "flat") == 0) return ACCEL_PROFILE_FLAT;
+    if (s && strcasecmp(s, "adaptive") == 0) return ACCEL_PROFILE_ADAPTIVE;
+    return ACCEL_PROFILE_DEFAULT;
+}
+
+const char *spiral_accel_profile_to_str(enum spiral_accel_profile p) {
+    return p == ACCEL_PROFILE_FLAT ? "flat" : p == ACCEL_PROFILE_ADAPTIVE ? "adaptive" : "";
+}
+
 bool spiral_is_valid_hex_color(const char *hex) {
     if (!hex || !hex[0]) return false;
     const char *p = (hex[0] == '#') ? hex + 1 : hex;
@@ -350,6 +371,16 @@ void spiral_config_init_defaults(struct spiral_config *cfg) {
 
     cfg->input.repeat_rate = 25;
     cfg->input.repeat_delay = 450;
+    cfg->input.sensitivity = 0.0;
+    cfg->input.accel_profile = ACCEL_PROFILE_DEFAULT;
+    cfg->input.natural_scroll = false;
+    cfg->input.left_handed = false;
+    cfg->input.scroll_factor = 1.0;
+    cfg->input.touchpad_natural_scroll = false;
+    cfg->input.tap_to_click = true;
+    cfg->input.disable_while_typing = true;
+    cfg->input.touchpad_scroll_factor = 1.0;
+    cfg->input.clickfinger_behavior = false;
 
     /* Network ranking requires an explicit provider. */
     cfg->llm.provider = LLM_PROVIDER_NONE;
@@ -604,6 +635,16 @@ bool spiral_config_load(struct spiral_config *cfg, const char *path_override) {
             else if (strcmp(key, "kb_options") == 0) copy_str(in->kb_options, sizeof(in->kb_options), val);
             else if (strcmp(key, "repeat_rate") == 0) in->repeat_rate = spiral_normalize_repeat_rate(atoi(val));
             else if (strcmp(key, "repeat_delay") == 0) in->repeat_delay = spiral_normalize_repeat_delay(atoi(val));
+            else if (strcmp(key, "sensitivity") == 0) in->sensitivity = spiral_normalize_sensitivity(atof(val));
+            else if (strcmp(key, "accel_profile") == 0) in->accel_profile = spiral_accel_profile_from_str(val);
+            else if (strcmp(key, "natural_scroll") == 0) in->natural_scroll = parse_bool(val, false);
+            else if (strcmp(key, "left_handed") == 0) in->left_handed = parse_bool(val, false);
+            else if (strcmp(key, "scroll_factor") == 0) in->scroll_factor = spiral_normalize_scroll_factor(atof(val));
+            else if (strcmp(key, "touchpad_natural_scroll") == 0) in->touchpad_natural_scroll = parse_bool(val, false);
+            else if (strcmp(key, "tap_to_click") == 0) in->tap_to_click = parse_bool(val, true);
+            else if (strcmp(key, "disable_while_typing") == 0) in->disable_while_typing = parse_bool(val, true);
+            else if (strcmp(key, "touchpad_scroll_factor") == 0) in->touchpad_scroll_factor = spiral_normalize_scroll_factor(atof(val));
+            else if (strcmp(key, "clickfinger_behavior") == 0) in->clickfinger_behavior = parse_bool(val, false);
         } else if (strcmp(section, "llm") == 0) {
             if (strcmp(key, "provider") == 0) {
                 cfg->llm.provider = spiral_llm_provider_from_str(val);
@@ -711,7 +752,17 @@ bool spiral_config_save(const struct spiral_config *cfg, const char *path_overri
     fprintf(fp, "kb_variant = %s\n", cfg->input.kb_variant);
     fprintf(fp, "kb_options = %s\n", cfg->input.kb_options);
     fprintf(fp, "repeat_rate = %d\n", spiral_normalize_repeat_rate(cfg->input.repeat_rate));
-    fprintf(fp, "repeat_delay = %d\n\n", spiral_normalize_repeat_delay(cfg->input.repeat_delay));
+    fprintf(fp, "repeat_delay = %d\n", spiral_normalize_repeat_delay(cfg->input.repeat_delay));
+    fprintf(fp, "sensitivity = %.2f\n", spiral_normalize_sensitivity(cfg->input.sensitivity));
+    fprintf(fp, "accel_profile = %s\n", spiral_accel_profile_to_str(cfg->input.accel_profile));
+    fprintf(fp, "natural_scroll = %s\n", cfg->input.natural_scroll ? "true" : "false");
+    fprintf(fp, "left_handed = %s\n", cfg->input.left_handed ? "true" : "false");
+    fprintf(fp, "scroll_factor = %.2f\n", spiral_normalize_scroll_factor(cfg->input.scroll_factor));
+    fprintf(fp, "touchpad_natural_scroll = %s\n", cfg->input.touchpad_natural_scroll ? "true" : "false");
+    fprintf(fp, "tap_to_click = %s\n", cfg->input.tap_to_click ? "true" : "false");
+    fprintf(fp, "disable_while_typing = %s\n", cfg->input.disable_while_typing ? "true" : "false");
+    fprintf(fp, "touchpad_scroll_factor = %.2f\n", spiral_normalize_scroll_factor(cfg->input.touchpad_scroll_factor));
+    fprintf(fp, "clickfinger_behavior = %s\n\n", cfg->input.clickfinger_behavior ? "true" : "false");
 
     fprintf(fp, "[llm]\n");
     fprintf(fp, "provider = %s\n", spiral_llm_provider_to_str(cfg->llm.provider));

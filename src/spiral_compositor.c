@@ -102,6 +102,7 @@ void spiral_update_visibility(struct spiral_server *server) {
         if (tl->scene_tree) wlr_scene_node_set_enabled(&tl->scene_tree->node, show);
     }
     wlr_scene_node_set_enabled(&server->x_popup_tree->node, spiral_app_view(server));
+    spiral_pointer_update(server);
 }
 
 void spiral_maybe_auto_add_apps(struct spiral_server *server, bool force) {
@@ -344,6 +345,7 @@ void spiral_reload_config(struct spiral_server *server) {
     wl_list_for_each(kb, &server->keyboards, link) {
         if (!spiral_configure_keyboard(server, kb->wlr_keyboard)) keymap_ok = false;
     }
+    spiral_pointer_apply_config(server);
 
     /* Edits, searches and selections may point at things that are gone. */
     spiral_clear_prompt_feedback(server);
@@ -390,6 +392,7 @@ void spiral_apply_settings_changes(struct spiral_server *server, unsigned chg) {
     }
     if (chg & SETTINGS_CHG_CONFIG) {
         spiral_apply_output_scales(server);
+        spiral_pointer_apply_config(server);
         server->auto_add_dirty = true;
         if (server->selected_rank >= server->cfg.max_cells) {
             server->selected_rank = 0;

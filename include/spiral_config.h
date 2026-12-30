@@ -92,7 +92,17 @@ struct spiral_theme {
     int blur;       /* 0..40 frosted blur radius in px */
 };
 
-/* Keyboard settings, named after Hyprland's input {} keys. Empty strings keep
+enum spiral_accel_profile {
+    ACCEL_PROFILE_DEFAULT = 0, /* device default */
+    ACCEL_PROFILE_FLAT,
+    ACCEL_PROFILE_ADAPTIVE,
+    ACCEL_PROFILE_COUNT
+};
+
+#define SPIRAL_SCROLL_FACTOR_MIN 0.1
+#define SPIRAL_SCROLL_FACTOR_MAX 10.0
+
+/* Keyboard and pointer settings, named after Hyprland's input {} keys. Empty strings keep
  * the xkbcommon default (XKB_DEFAULT_* environment variables, then us/pc105). */
 struct spiral_input_config {
     char kb_rules[SPIRAL_STR_SMALL];
@@ -102,6 +112,16 @@ struct spiral_input_config {
     char kb_options[SPIRAL_STR_MED];
     int repeat_rate;  /* Repeats per second [0..200]; 0 disables repeat */
     int repeat_delay; /* Milliseconds before repeating [100..2000] */
+    double sensitivity; /* libinput accel speed [-1..1] */
+    enum spiral_accel_profile accel_profile;
+    bool natural_scroll; /* mice; touchpads use touchpad_natural_scroll */
+    bool left_handed;
+    double scroll_factor;
+    bool touchpad_natural_scroll;
+    bool tap_to_click;
+    bool disable_while_typing;
+    double touchpad_scroll_factor;
+    bool clickfinger_behavior;
 };
 
 struct spiral_config {
@@ -144,6 +164,10 @@ double spiral_normalize_scale(double scale);
 int spiral_normalize_lock_after(int minutes);
 int spiral_normalize_repeat_rate(int rate);
 int spiral_normalize_repeat_delay(int delay_ms);
+double spiral_normalize_sensitivity(double v);
+double spiral_normalize_scroll_factor(double v);
+enum spiral_accel_profile spiral_accel_profile_from_str(const char *s);
+const char *spiral_accel_profile_to_str(enum spiral_accel_profile p); /* "" for default */
 bool spiral_is_valid_hex_color(const char *hex);
 bool spiral_config_is_builtin_widget_id(const char *id);
 bool spiral_config_add_custom_widget(struct spiral_config *cfg, char *out_id, size_t id_cap);

@@ -56,6 +56,7 @@ const char *spiral_settings_view_name(enum spiral_settings_view view) {
     case SVIEW_THEME:         return "Theme";
     case SVIEW_WIDGETS:       return "Widgets";
     case SVIEW_WIDGET_DETAIL: return "Widget";
+    case SVIEW_INPUT:         return "Input";
     default:                  return "Settings";
     }
 }
@@ -215,6 +216,31 @@ static void build_items(struct spiral_settings *s, const struct spiral_config *c
     push_item(s, SVIEW_THEME, "Theme", "reset_theme", "Reset theme",
               "Restore default graphite & teal theme palette", SETTING_ACTION, SET_THEME_RESET, -1);
 
+    /* Mouse and touchpad */
+    it = push_item(s, SVIEW_INPUT, "Input", "sensitivity", "Speed",
+                   "Mouse and touchpad speed, -1.00 to 1.00 (0 = default)", SETTING_DOUBLE, SET_INPUT_SENSITIVITY, -1);
+    if (it) { it->min_val = -1.0; it->max_val = 1.0; it->step = 0.1; }
+    push_item(s, SVIEW_INPUT, "Input", "accel_profile", "Acceleration",
+              "Pointer acceleration: default, flat or adaptive", SETTING_ENUM, SET_INPUT_ACCEL_PROFILE, -1);
+    push_item(s, SVIEW_INPUT, "Input", "natural_scroll", "Natural",
+              "Natural scrolling for mice", SETTING_BOOL, SET_INPUT_NATURAL_SCROLL, -1);
+    push_item(s, SVIEW_INPUT, "Input", "left_handed", "Left handed",
+              "Swap the primary and secondary buttons", SETTING_BOOL, SET_INPUT_LEFT_HANDED, -1);
+    it = push_item(s, SVIEW_INPUT, "Input", "scroll_factor", "Mouse scroll",
+                   "Mouse scroll speed multiplier (0.1-10)", SETTING_DOUBLE, SET_INPUT_SCROLL_FACTOR, -1);
+    if (it) { it->min_val = SPIRAL_SCROLL_FACTOR_MIN; it->max_val = SPIRAL_SCROLL_FACTOR_MAX; it->step = 0.1; }
+    push_item(s, SVIEW_INPUT, "Input", "touchpad_natural_scroll", "Pad natural",
+              "Natural scrolling for touchpads", SETTING_BOOL, SET_INPUT_TOUCHPAD_NATURAL_SCROLL, -1);
+    push_item(s, SVIEW_INPUT, "Input", "tap_to_click", "Tap to click",
+              "Tap the touchpad to click", SETTING_BOOL, SET_INPUT_TAP_TO_CLICK, -1);
+    push_item(s, SVIEW_INPUT, "Input", "disable_while_typing", "Typing guard",
+              "Disable the touchpad while typing", SETTING_BOOL, SET_INPUT_DWT, -1);
+    it = push_item(s, SVIEW_INPUT, "Input", "touchpad_scroll_factor", "Pad scroll",
+                   "Touchpad scroll speed multiplier (0.1-10)", SETTING_DOUBLE, SET_INPUT_TOUCHPAD_SCROLL_FACTOR, -1);
+    if (it) { it->min_val = SPIRAL_SCROLL_FACTOR_MIN; it->max_val = SPIRAL_SCROLL_FACTOR_MAX; it->step = 0.1; }
+    push_item(s, SVIEW_INPUT, "Input", "clickfinger_behavior", "Clickfinger",
+              "Two-finger press is right click, three-finger press is middle", SETTING_BOOL, SET_INPUT_CLICKFINGER, -1);
+
     /* Per-widget settings */
     for (size_t i = 0; i < cfg->widget_count; i++) {
         const struct spiral_widget_def *w = &cfg->widgets[i];
@@ -368,6 +394,20 @@ void spiral_settings_format_value(const struct spiral_setting_item *item,
     case SET_WIDGET_ACCENT:          safe_copy(out, cap, w ? w->accent_hex : ""); break;
     case SET_WIDGET_CUSTOM_CMD:      safe_copy(out, cap, w ? w->custom_cmd : ""); break;
     case SET_WIDGET_REMOVE:          safe_copy(out, cap, "Delete tile"); break;
+
+    case SET_INPUT_SENSITIVITY:      snprintf(out, cap, "%.2f", cfg->input.sensitivity); break;
+    case SET_INPUT_ACCEL_PROFILE:
+        safe_copy(out, cap, cfg->input.accel_profile == ACCEL_PROFILE_DEFAULT
+                  ? "default" : spiral_accel_profile_to_str(cfg->input.accel_profile));
+        break;
+    case SET_INPUT_NATURAL_SCROLL:   safe_copy(out, cap, cfg->input.natural_scroll ? "On" : "Off"); break;
+    case SET_INPUT_LEFT_HANDED:      safe_copy(out, cap, cfg->input.left_handed ? "On" : "Off"); break;
+    case SET_INPUT_SCROLL_FACTOR:    snprintf(out, cap, "%.2f", cfg->input.scroll_factor); break;
+    case SET_INPUT_TOUCHPAD_NATURAL_SCROLL: safe_copy(out, cap, cfg->input.touchpad_natural_scroll ? "On" : "Off"); break;
+    case SET_INPUT_TAP_TO_CLICK:     safe_copy(out, cap, cfg->input.tap_to_click ? "On" : "Off"); break;
+    case SET_INPUT_DWT:              safe_copy(out, cap, cfg->input.disable_while_typing ? "On" : "Off"); break;
+    case SET_INPUT_TOUCHPAD_SCROLL_FACTOR: snprintf(out, cap, "%.2f", cfg->input.touchpad_scroll_factor); break;
+    case SET_INPUT_CLICKFINGER:      safe_copy(out, cap, cfg->input.clickfinger_behavior ? "On" : "Off"); break;
     }
 }
 
@@ -458,6 +498,8 @@ static void push_setting_cell(struct spiral_settings *s,
     } else if (it->widget_idx >= 0 && (size_t)it->widget_idx < cfg->widget_count) {
         safe_copy(c.accent_hex, sizeof(c.accent_hex), cfg->widgets[it->widget_idx].accent_hex);
         if (it->field == SET_WIDGET_KIND) c.widget_kind = (int)cfg->widgets[it->widget_idx].kind;
+    } else if (it->view == SVIEW_INPUT) {
+        safe_copy(c.accent_hex, sizeof(c.accent_hex), "#ffb4a2");
     } else if (it->view == SVIEW_LLM) {
         safe_copy(c.accent_hex, sizeof(c.accent_hex), "#bba4ff");
     } else if (it->view == SVIEW_GENERAL) {
@@ -587,6 +629,7 @@ static void build_cells(struct spiral_settings *s, const struct spiral_config *c
             char wid_sub[64];
             snprintf(wid_sub, sizeof(wid_sub), "%d of %zu active", active_widgets, cfg->widget_count);
             push_category_cell(s, SVIEW_WIDGETS, "Widgets", wid_sub, "#f4a6cb", false);
+            push_category_cell(s, SVIEW_INPUT, "Input", "Mouse · Touchpad", "#ffb4a2", false);
 
             push_action_cell(s, SACT_SAVE, "Save",
                              s->dirty ? "Unsaved changes" : "Saved",
@@ -624,6 +667,16 @@ static void build_cells(struct spiral_settings *s, const struct spiral_config *c
                       s->status_msg[0] ? s->status_msg : cfg->theme.accent_hex);
             for (size_t i = 0; i < s->item_count; i++) {
                 if (s->items[i].view == SVIEW_THEME) push_setting_cell(s, cfg, (int)i, false);
+            }
+            push_action_cell(s, SACT_BACK, "Back", "Settings", "#89d2ff", false, false);
+            break;
+
+        case SVIEW_INPUT:
+            safe_copy(hub.title, sizeof(hub.title), "Input");
+            safe_copy(hub.subline, sizeof(hub.subline),
+                      s->status_msg[0] ? s->status_msg : "Mouse · Touchpad");
+            for (size_t i = 0; i < s->item_count; i++) {
+                if (s->items[i].view == SVIEW_INPUT) push_setting_cell(s, cfg, (int)i, false);
             }
             push_action_cell(s, SACT_BACK, "Back", "Settings", "#89d2ff", false, false);
             break;
@@ -820,6 +873,7 @@ static void format_raw_edit_value(const struct spiral_setting_item *item,
         else if (item->field == SET_GEN_CELL_SHRINK) snprintf(out, cap, "%.2f", cfg->cell_shrink);
         else if (item->field == SET_GEN_SCALE) snprintf(out, cap, "%.2f", cfg->scale);
         else if (item->field == SET_THEME_OPACITY) snprintf(out, cap, "%.2f", cfg->theme.opacity);
+        else spiral_settings_format_value(item, cfg, false, out, cap);
         return;
     }
     if (item->field == SET_LLM_MODEL && cfg->llm.provider == LLM_PROVIDER_CODEX) {
@@ -1022,6 +1076,56 @@ static unsigned step_item(struct spiral_settings *s,
         }
         break;
     }
+    case SET_INPUT_SENSITIVITY: {
+        double next = round((cfg->input.sensitivity + (dir >= 0 ? 0.1 : -0.1)) * 100.0) / 100.0;
+        next = spiral_normalize_sensitivity(next);
+        if (fabs(next - cfg->input.sensitivity) > 1e-6) {
+            cfg->input.sensitivity = next;
+            chg |= SETTINGS_CHG_CONFIG;
+        }
+        break;
+    }
+    case SET_INPUT_SCROLL_FACTOR:
+    case SET_INPUT_TOUCHPAD_SCROLL_FACTOR: {
+        double *factor = it->field == SET_INPUT_SCROLL_FACTOR
+                         ? &cfg->input.scroll_factor : &cfg->input.touchpad_scroll_factor;
+        double next = round((*factor + (dir >= 0 ? 0.1 : -0.1)) * 100.0) / 100.0;
+        next = spiral_normalize_scroll_factor(next);
+        if (fabs(next - *factor) > 1e-6) {
+            *factor = next;
+            chg |= SETTINGS_CHG_CONFIG;
+        }
+        break;
+    }
+    case SET_INPUT_ACCEL_PROFILE:
+        cfg->input.accel_profile = (enum spiral_accel_profile)
+            (((int)cfg->input.accel_profile + (dir >= 0 ? 1 : -1) + ACCEL_PROFILE_COUNT) % ACCEL_PROFILE_COUNT);
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_NATURAL_SCROLL:
+        cfg->input.natural_scroll = !cfg->input.natural_scroll;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_LEFT_HANDED:
+        cfg->input.left_handed = !cfg->input.left_handed;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_TOUCHPAD_NATURAL_SCROLL:
+        cfg->input.touchpad_natural_scroll = !cfg->input.touchpad_natural_scroll;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_TAP_TO_CLICK:
+        cfg->input.tap_to_click = !cfg->input.tap_to_click;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_DWT:
+        cfg->input.disable_while_typing = !cfg->input.disable_while_typing;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
+    case SET_INPUT_CLICKFINGER:
+        cfg->input.clickfinger_behavior = !cfg->input.clickfinger_behavior;
+        chg |= SETTINGS_CHG_CONFIG;
+        break;
     case SET_GEN_SHOW_NUMBERS:
         cfg->show_numbers = !cfg->show_numbers;
         chg |= SETTINGS_CHG_CONFIG;
@@ -1400,6 +1504,19 @@ unsigned spiral_settings_step_edit(struct spiral_settings *s,
         s->edit_len = strlen(s->edit_buf);
         break;
     }
+    case SET_INPUT_SENSITIVITY: {
+        double v = round((atof(s->edit_buf) + (dir >= 0 ? 0.1 : -0.1)) * 100.0) / 100.0;
+        snprintf(s->edit_buf, sizeof(s->edit_buf), "%.2f", spiral_normalize_sensitivity(v));
+        s->edit_len = strlen(s->edit_buf);
+        break;
+    }
+    case SET_INPUT_SCROLL_FACTOR:
+    case SET_INPUT_TOUCHPAD_SCROLL_FACTOR: {
+        double v = round((atof(s->edit_buf) + (dir >= 0 ? 0.1 : -0.1)) * 100.0) / 100.0;
+        snprintf(s->edit_buf, sizeof(s->edit_buf), "%.2f", spiral_normalize_scroll_factor(v));
+        s->edit_len = strlen(s->edit_buf);
+        break;
+    }
     default:
         break;
     }
@@ -1637,6 +1754,24 @@ unsigned spiral_settings_commit_edit(struct spiral_settings *s,
         break;
     }
 
+    case SET_INPUT_SENSITIVITY: {
+        char *end = NULL;
+        double v = strtod(val, &end);
+        if (end == val) { set_status(s, "Use -1.00–1.00", true); return SETTINGS_CHG_NONE; }
+        cfg->input.sensitivity = spiral_normalize_sensitivity(v);
+        break;
+    }
+    case SET_INPUT_SCROLL_FACTOR:
+    case SET_INPUT_TOUCHPAD_SCROLL_FACTOR: {
+        char *end = NULL;
+        double v = strtod(val, &end);
+        if (end == val) { set_status(s, "Use 0.1–10", true); return SETTINGS_CHG_NONE; }
+        v = spiral_normalize_scroll_factor(v);
+        if (it->field == SET_INPUT_SCROLL_FACTOR) cfg->input.scroll_factor = v;
+        else cfg->input.touchpad_scroll_factor = v;
+        break;
+    }
+
     case SET_WIDGET_TITLE:
         if (w) { safe_copy(w->title, sizeof(w->title), val); chg |= SETTINGS_CHG_WIDGETS; }
         break;
@@ -1677,11 +1812,13 @@ static enum spiral_ds_icon icon_for_settings_cell(const struct spiral_settings *
         if (cell->value == SVIEW_LLM) return DS_ICON_AI;
         if (cell->value == SVIEW_THEME) return DS_ICON_PALETTE;
         if (cell->value == SVIEW_WIDGETS) return DS_ICON_LAUNCHER;
+        if (cell->value == SVIEW_INPUT) return DS_ICON_MOUSE;
         return DS_ICON_SETTINGS;
     case SCELL_CATEGORY:
         if (cell->value == SVIEW_LLM) return DS_ICON_AI;
         if (cell->value == SVIEW_THEME) return DS_ICON_PALETTE;
         if (cell->value == SVIEW_WIDGETS) return DS_ICON_LAUNCHER;
+        if (cell->value == SVIEW_INPUT) return DS_ICON_MOUSE;
         return DS_ICON_SETTINGS;
     case SCELL_ACTION:
         if (cell->value == SACT_SAVE) return DS_ICON_CHECK;
@@ -1718,6 +1855,7 @@ static enum spiral_ds_icon icon_for_settings_cell(const struct spiral_settings *
         case SET_WIDGET_APP_CMD:
         case SET_WIDGET_CUSTOM_CMD:      return DS_ICON_TERMINAL;
         default:
+            if (it->view == SVIEW_INPUT) return DS_ICON_MOUSE;
             return (it->view == SVIEW_LLM) ? DS_ICON_AI : DS_ICON_SETTINGS;
         }
     }

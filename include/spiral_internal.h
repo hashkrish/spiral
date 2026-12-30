@@ -27,7 +27,19 @@ void spiral_adjust_priority(struct spiral_server *server, int idx, bool pin);
 void spiral_apply_prompt(struct spiral_server *server);
 void spiral_activate_search_rank(struct spiral_server *server, int rank);
 
+/* spiral_pointer.c */
+void spiral_pointer_init(struct spiral_server *server);
+void spiral_pointer_finish(struct spiral_server *server);
+void spiral_pointer_add_device(struct spiral_server *server, struct wlr_input_device *dev);
+void spiral_pointer_apply_config(struct spiral_server *server);
+double spiral_pointer_scroll_factor(struct spiral_server *server,
+                                    const struct wlr_pointer_axis_event *ev);
+/* Sends relative motion. False if the pointer is locked; confinement trims dx/dy. */
+bool spiral_pointer_motion(struct spiral_server *server, uint32_t time_msec,
+                           double *dx, double *dy, double unaccel_dx, double unaccel_dy);
+
 /* spiral_seat.c */
+struct wlr_surface *surface_under_cursor(struct spiral_server *server, double *sx, double *sy);
 void spiral_toast_bad_keymap(struct spiral_server *server);
 bool spiral_configure_keyboard(struct spiral_server *server, struct wlr_keyboard *wlr_kb);
 void spiral_seat_init(struct spiral_server *server);

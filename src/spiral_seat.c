@@ -4,6 +4,7 @@
 #include "spiral_input.h"
 
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <stdlib.h>
 #include <wlr/util/log.h>
 
@@ -44,8 +45,8 @@ bool spiral_configure_keyboard(struct spiral_server *server, struct wlr_keyboard
 
 /* Client surface under the pointer: windows, popups and layer surfaces.
  * Spiral's own buffers are not surfaces, so they shield what is behind them. */
-static struct wlr_surface *surface_under_cursor(struct spiral_server *server,
-                                                double *sx, double *sy) {
+struct wlr_surface *surface_under_cursor(struct spiral_server *server,
+                                         double *sx, double *sy) {
     struct wlr_scene_node *node = wlr_scene_node_at(
         &server->scene->tree.node, server->cursor->x, server->cursor->y, sx, sy);
     if (!node || node->type != WLR_SCENE_NODE_BUFFER) return NULL;
@@ -131,16 +132,25 @@ static void handle_cursor_motion(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_motion);
     struct wlr_pointer_motion_event *ev = data;
     note_user_activity(server);
-    wlr_cursor_move(server->cursor, &ev->pointer->base, ev->delta_x, ev->delta_y);
+    double dx = ev->delta_x, dy = ev->delta_y;
+    if (!spiral_pointer_motion(server, ev->time_msec, &dx, &dy, ev->unaccel_dx, ev->unaccel_dy))
+        return; /* pointer locked */
+    wlr_cursor_move(server->cursor, &ev->pointer->base, dx, dy);
     process_cursor_motion(server, ev->time_msec);
+    spiral_pointer_update(server);
 }
 
 static void handle_cursor_motion_absolute(struct wl_listener *listener, void *data) {
     struct spiral_server *server = wl_container_of(listener, server, cursor_motion_absolute);
     struct wlr_pointer_motion_absolute_event *ev = data;
     note_user_activity(server);
-    wlr_cursor_warp_absolute(server->cursor, &ev->pointer->base, ev->x, ev->y);
+    double lx, ly;
+    wlr_cursor_absolute_to_layout_coords(server->cursor, &ev->pointer->base, ev->x, ev->y, &lx, &ly);
+    double dx = lx - server->cursor->x, dy = ly - server->cursor->y;
+    if (!spiral_pointer_motion(server, ev->time_msec, &dx, &dy, dx, dy)) return;
+    wlr_cursor_move(server->cursor, &ev->pointer->base, dx, dy);
     process_cursor_motion(server, ev->time_msec);
+    spiral_pointer_update(server);
 }
 
 static void handle_cursor_button(struct wl_listener *listener, void *data) {
@@ -335,8 +345,10 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     if (server->locked) return;
     double sx = 0, sy = 0;
     if (surface_under_cursor(server, &sx, &sy)) {
+        double factor = spiral_pointer_scroll_factor(server, ev);
         wlr_seat_pointer_notify_axis(server->seat, ev->time_msec, ev->orientation,
-                                     ev->delta, ev->delta_discrete, ev->source,
+                                     ev->delta * factor, (int32_t)lround(ev->delta_discrete * factor),
+                                     ev->source,
                                      ev->relative_direction);
     }
 }
@@ -398,6 +410,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 
     if (dev->type == WLR_INPUT_DEVICE_POINTER) {
         wlr_cursor_attach_input_device(server->cursor, dev);
+        spiral_pointer_add_device(server, dev);
     } else if (dev->type == WLR_INPUT_DEVICE_KEYBOARD) {
         struct wlr_keyboard *wlr_kb = wlr_keyboard_from_input_device(dev);
         struct spiral_keyboard *kb = calloc(1, sizeof(*kb));
@@ -504,9 +517,11 @@ void spiral_seat_init(struct spiral_server *server) {
     wl_signal_add(&server->seat->events.request_start_drag, &server->request_start_drag);
     server->start_drag.notify = handle_start_drag;
     wl_signal_add(&server->seat->events.start_drag, &server->start_drag);
+    spiral_pointer_init(server);
 }
 
 void spiral_seat_finish(struct spiral_server *server) {
+    spiral_pointer_finish(server);
     if (server->cursor) {
         wl_list_remove(&server->cursor_motion.link);
         wl_list_remove(&server->cursor_motion_absolute.link);
