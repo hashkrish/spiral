@@ -41,6 +41,7 @@ void spiral_pointer_init(struct spiral_server *server);
 void spiral_pointer_finish(struct spiral_server *server);
 void spiral_pointer_add_device(struct spiral_server *server, struct wlr_input_device *dev);
 void spiral_pointer_apply_config(struct spiral_server *server);
+bool spiral_pointer_locked(const struct spiral_server *server);
 double spiral_pointer_scroll_factor(struct spiral_server *server,
                                     const struct wlr_pointer_axis_event *ev);
 /* Sends relative motion. False if the pointer is locked; confinement trims dx/dy. */

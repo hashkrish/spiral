@@ -210,6 +210,11 @@ void spiral_pointer_update(struct spiral_server *server) {
     wlr_pointer_constraint_v1_send_activated(c);
 }
 
+bool spiral_pointer_locked(const struct spiral_server *server) {
+    const struct spiral_pointer *p = server->pointer;
+    return p && p->active && p->active->type == WLR_POINTER_CONSTRAINT_V1_LOCKED;
+}
+
 bool spiral_pointer_motion(struct spiral_server *server, uint32_t time_msec,
                            double *dx, double *dy, double unaccel_dx, double unaccel_dy) {
     struct spiral_pointer *p = server->pointer;

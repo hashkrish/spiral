@@ -97,11 +97,14 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 static void handle_set_title(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, set_title);
     spiral_capture_window_meta(tl);
+    if (tl->server->switcher.visible) spiral_redraw(tl->server);
 }
 
 static void handle_set_class(struct wl_listener *listener, void *data) {
     struct spiral_toplevel *tl = wl_container_of(listener, tl, set_app_id);
     spiral_capture_window_meta(tl);
+    tl->meta_done = false;
+    if (tl->server->switcher.visible) spiral_redraw(tl->server);
 }
 
 static void handle_destroy(struct wl_listener *listener, void *data) {

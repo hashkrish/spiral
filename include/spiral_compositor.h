@@ -250,6 +250,7 @@ struct spiral_server {
     struct wlr_scene_buffer *toast_node;
     struct wl_event_source *toast_timer;
     uint32_t toast_id;
+    uint32_t toast_resume; /* critical notification to show again after a brief message */
     struct wl_event_source *notify_save_timer;
     bool notify_save_pending;
 

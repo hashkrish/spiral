@@ -190,11 +190,9 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
             wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
         return;
     }
-    if (pressed && spiral_toast_click(server, server->cursor->x, server->cursor->y,
-                                      ev->button == BTN_RIGHT)) {
-        spiral_switcher_cancel(server);
-        return;
-    }
+    /* A locked cursor is hidden, so a click cannot be meant for the popup. */
+    if (pressed && !spiral_pointer_locked(server) &&
+        spiral_toast_click(server, server->cursor->x, server->cursor->y, ev->button == BTN_RIGHT)) return;
 
     double sx = 0, sy = 0;
     struct wlr_surface *surface = surface_under_cursor(server, &sx, &sy);
@@ -215,7 +213,8 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
         }
     }
     /* A release follows its press to the client even if the pointer moved off. */
-    if (surface || (!pressed && server->seat->pointer_state.button_count > 0)) {
+    if (surface || spiral_pointer_locked(server) ||
+        (!pressed && server->seat->pointer_state.button_count > 0)) {
         wlr_seat_pointer_notify_button(server->seat, ev->time_msec, ev->button, ev->state);
         return;
     }
@@ -389,7 +388,7 @@ static void handle_cursor_axis(struct wl_listener *listener, void *data) {
     note_user_activity(server);
     if (spiral_power_wake(server) || server->locked) return;
     double sx = 0, sy = 0;
-    if (surface_under_cursor(server, &sx, &sy)) {
+    if (surface_under_cursor(server, &sx, &sy) || spiral_pointer_locked(server)) {
         double factor = spiral_pointer_scroll_factor(server, ev);
         wlr_seat_pointer_notify_axis(server->seat, ev->time_msec, ev->orientation,
                                      ev->delta * factor, (int32_t)lround(ev->delta_discrete * factor),
