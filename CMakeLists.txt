@@ -109,6 +109,10 @@ add_executable(spiral
     src/main.c
     src/spiral_render.c
     src/spiral_compositor.c
+    src/spiral_seat.c
+    src/spiral_keys.c
+    src/spiral_window.c
+    src/spiral_output.c
     src/spiral_input.c
     src/spiral_layer.c
     src/spiral_xwayland.c

@@ -69,7 +69,11 @@ Every spiral view shares the same controls:
   - `src/spiral_layer.c`, `src/spiral_xwayland.c`: layer-shell arrangement and X11 windows.
   - `src/spiral_lock.c` + `src/spiral_auth.c` (PAM helper process), `src/spiral_toast.c`, `src/spiral_bus.c` (notification service, logind). `src/spiral_notify.c` is the pure-C notification store in `spiral_core`.
   - Scene order is fixed by tree creation; the lock tree stays topmost. Anything that grants keyboard or pointer focus must respect `server->locked` (use `spiral_restore_keyboard_focus()` / `spiral_keyboard_enter()`).
-  - `src/spiral_compositor.c`: wlroots scene, input routing (shared `handle_spiral_nav_key()` across Home, Settings, and all essential apps), timers, and process spawning.
+  - `src/spiral_compositor.c`: state and view transitions, rendering of dirty views, config reload, timers, process spawning, wlroots scene and server init/run/destroy.
+  - `src/spiral_seat.c`: input devices, cursor motion/buttons/axis, keyboard setup and key events, selection, drag.
+  - `src/spiral_keys.c`: keybindings and per-view key handlers (shared `handle_spiral_nav_key()` across Home, Settings, and all essential apps).
+  - `src/spiral_window.c`: toplevels, popups, decorations, activation, keyboard focus, fit, cycling.
+  - `src/spiral_output.c`: outputs, frames, scales, layout changes. Seat, window and output each own their listeners through `_init`/`_finish`; calls between these files are declared in `include/spiral_internal.h`.
 - **Creating a new Spiral app**:
   1. Add an `enum spiral_app_kind` entry and pure-C state/actions in `spiral_apps.c` (or its own `spiral_core` module).
   2. Emit a `struct spiral_screen_spec` with `rank 0` as the center hub (`spiral_ds_icon`, concise `title` + `subline`, optional `meter` / `has_dot` / `is_color` / `is_path`), and lay out active tiles via `spiral_layout_ui(..., app->cell_count, width, height, cfg->cell_size, cfg->cell_shrink, cfg->cell_gap)`.
