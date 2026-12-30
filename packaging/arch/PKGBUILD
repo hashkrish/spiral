@@ -1,0 +1,52 @@
+pkgname=spiral-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Wayland compositor that arranges apps and widgets in a spiral"
+arch=('x86_64' 'aarch64')
+url="https://github.com/hashkrish/spiral"
+# Placeholder: the repository has no license file. The owner has to choose one
+# before this package is published anywhere.
+license=('custom:unlicensed')
+depends=(
+    'cairo' 'curl' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'harfbuzz' 'json-c' 'libxcb'
+    'libxkbcommon' 'pam' 'pango' 'pixman' 'sqlite' 'systemd-libs' 'wayland'
+    'wlroots0.20' 'xcb-util-wm'
+)
+makedepends=('cmake' 'git' 'pkgconf' 'wayland-protocols')
+optdepends=(
+    'xorg-xwayland: X11 applications'
+    'xdg-desktop-portal-wlr: screen sharing and screenshot portals'
+    'xdg-desktop-portal-gtk: file chooser and other portals'
+    'foot: default terminal'
+    'xdg-utils: open files and links'
+    'ffmpegthumbnailer: video thumbnails'
+    'playerctl: media controls'
+    'wireplumber: volume controls'
+    'networkmanager: network details'
+    'btop: system monitor'
+)
+provides=('spiral')
+conflicts=('spiral')
+backup=('etc/pam.d/spiral')
+source=("spiral::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd spiral
+    local version
+    version=$(sed -n 's/^project(spiral VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+    printf '%s.r%s.g%s' "${version:-0}" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+    cmake -S spiral -B build -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr
+    cmake --build build
+}
+
+check() {
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+}

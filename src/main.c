@@ -18,6 +18,7 @@ static void print_usage(const char *prog) {
            "  -a, --app <name>       Open essential app (clock, system, notes, media,\n"
            "                         network, files, apps, weather, web, notifications,\n"
            "                         settings)\n"
+           "      --version          Print the version\n"
            "  -h, --help             Show this help\n\n"
            "Controls:\n"
            "  Arrows                 Move spatially\n"
@@ -64,6 +65,7 @@ int main(int argc, char **argv) {
         { "app",       required_argument, NULL, 'a' },
         { "settings",  no_argument,       NULL, 1000 },
         { "help",      no_argument,       NULL, 'h' },
+        { "version",   no_argument,       NULL, 1001 },
         { NULL,        0,                 NULL,  0  }
     };
 
@@ -73,6 +75,9 @@ int main(int argc, char **argv) {
         case 1000:
             open_settings = 1;
             break;
+        case 1001:
+            printf("spiral %s\n", SPIRAL_VERSION);
+            return 0;
         case 'a':
             initial_app = optarg;
             break;
@@ -93,6 +98,11 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+
+    /* Inherited by everything Spiral launches. */
+    setenv("XDG_CURRENT_DESKTOP", "spiral", 1);
+    setenv("XDG_SESSION_DESKTOP", "spiral", 1);
+    setenv("XDG_SESSION_TYPE", "wayland", 1);
 
     struct spiral_server server;
     if (spiral_server_init(&server, config_path, max_cells_override, startup_cmd,

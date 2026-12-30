@@ -6,6 +6,7 @@
 #include "spiral_notify.h"
 #include "spiral_learner.h"
 #include "spiral_search.h"
+#include "spiral_session.h"
 #include "spiral_settings.h"
 #include "spiral_weather.h"
 #include "spiral_widgets.h"
@@ -16,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifndef M_PI
@@ -1346,7 +1348,51 @@ static void test_input_config(void) {
     printf("test_input_config passed\n");
 }
 
+/* A stand-in for dbus-update-activation-environment records what it is given. */
+static void test_session_export(void) {
+    char dir[] = "/tmp/spiral-session-XXXXXX";
+    assert(mkdtemp(dir));
+    char tool[256], log[256];
+    snprintf(tool, sizeof(tool), "%s/dbus-update-activation-environment", dir);
+    snprintf(log, sizeof(log), "%s/args", dir);
+    FILE *fp = fopen(tool, "w");
+    assert(fp);
+    fprintf(fp, "#!/bin/sh\necho \"$@\" > '%s'\n", log);
+    fclose(fp);
+    assert(chmod(tool, 0700) == 0);
+
+    char *old_path = strdup(getenv("PATH"));
+    setenv("PATH", dir, 1);
+    setenv("WAYLAND_DISPLAY", "wayland-test", 1);
+    unsetenv("DISPLAY");
+    setenv("XDG_CURRENT_DESKTOP", "spiral", 1);
+    setenv("XDG_SESSION_TYPE", "wayland", 1);
+    setenv("XDG_SESSION_DESKTOP", "spiral", 1);
+
+    spiral_session_export_env(false);
+    assert(waitpid(-1, NULL, 0) < 0);
+    assert(access(log, F_OK) != 0);
+
+    spiral_session_export_env(true);
+    int status;
+    assert(waitpid(-1, &status, 0) > 0 && WIFEXITED(status) && !WEXITSTATUS(status));
+    char line[256] = "";
+    fp = fopen(log, "r");
+    assert(fp && fgets(line, sizeof(line), fp));
+    fclose(fp);
+    assert(strcmp(line, "--systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP "
+                        "XDG_SESSION_TYPE XDG_SESSION_DESKTOP\n") == 0);
+
+    setenv("PATH", old_path, 1);
+    free(old_path);
+    unlink(log);
+    unlink(tool);
+    rmdir(dir);
+    printf("test_session_export passed\n");
+}
+
 int main(void) {
+    test_session_export();
     test_input_config();
     test_cli_providers();
     test_security_boundaries();

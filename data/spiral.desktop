@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Spiral
+Comment=Wayland compositor that arranges apps and widgets in a spiral
+Exec=spiral
+TryExec=spiral
+Type=Application
+DesktopNames=spiral

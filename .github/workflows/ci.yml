@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 20
+    steps:
+      - name: Install dependencies
+        run: >
+          pacman -Syu --noconfirm --needed
+          cmake pkgconf git
+          wlroots0.20 wayland wayland-protocols libxkbcommon
+          cairo pango pixman gdk-pixbuf2 ttf-dejavu
+          json-c curl sqlite pam systemd-libs
+          libxcb xcb-util-wm xorg-xwayland
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_C_FLAGS=-Werror
+          cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Headless startup
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export HOME="$(mktemp -d)"
+          make smoke

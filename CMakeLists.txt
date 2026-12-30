@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(spiral LANGUAGES C)
+project(spiral VERSION 0.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -119,6 +119,7 @@ add_library(spiral_server OBJECT
     src/spiral_lock.c
     src/spiral_toast.c
     src/spiral_bus.c
+    src/spiral_session.c
     "${XDG_SHELL_PROTOCOL_H}"
     "${LAYER_SHELL_PROTOCOL_H}"
 )
@@ -165,11 +166,12 @@ add_executable(spiral src/main.c src/spiral_auth.c)
 target_link_libraries(spiral PRIVATE spiral_server ${PAM_LIBRARIES})
 target_compile_definitions(spiral PRIVATE
     _POSIX_C_SOURCE=200809L
+    SPIRAL_VERSION="${PROJECT_VERSION}"
 )
 target_compile_options(spiral PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 enable_testing()
-add_executable(test_spiral tests/test_spiral.c src/spiral_input.c)
+add_executable(test_spiral tests/test_spiral.c src/spiral_input.c src/spiral_session.c)
 target_include_directories(test_spiral PRIVATE ${XKBCOMMON_INCLUDE_DIRS})
 target_link_libraries(test_spiral PRIVATE spiral_core ${XKBCOMMON_LIBRARIES})
 target_compile_options(test_spiral PRIVATE -UNDEBUG -Wall -Wextra -Wno-unused-parameter -D_POSIX_C_SOURCE=200809L)
@@ -207,6 +209,8 @@ foreach(group windows popups dnd layer lock)
 endforeach()
 
 install(TARGETS spiral RUNTIME DESTINATION bin)
+install(FILES data/spiral.desktop DESTINATION share/wayland-sessions)
+install(FILES data/spiral-portals.conf DESTINATION share/xdg-desktop-portal)
 # Installs the lock screen's PAM service only when the prefix is /usr.
 if(CMAKE_INSTALL_PREFIX STREQUAL "/usr")
     install(FILES data/spiral.pam DESTINATION /etc/pam.d RENAME spiral)

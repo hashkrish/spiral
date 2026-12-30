@@ -8,6 +8,7 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include "spiral_internal.h"
+#include "spiral_session.h"
 #include "spiral_input.h"
 #include "spiral_render.h"
 #include "spiral_ui.h"
@@ -868,6 +869,7 @@ int spiral_server_init(struct spiral_server *server,
     safe_copy(server->socket_name, sizeof(server->socket_name), socket);
     setenv("WAYLAND_DISPLAY", socket, 1);
     spiral_xwayland_init(server, compositor);
+    spiral_session_export_env(server->session != NULL);
 
     server->child_timer = wl_event_loop_add_timer(server->event_loop, handle_children, server);
     if (!server->child_timer) return -1;

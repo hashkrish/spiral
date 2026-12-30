@@ -31,6 +31,33 @@ To try Spiral in a window, run it from a terminal in your existing Wayland sessi
 
 Press **/**, type **notes**, and press **Enter** to open the first match. Press **F9** to return to Home or **Alt+Shift+Q** to quit Spiral.
 
+## Install
+
+On Arch Linux, the package in [`packaging/arch`](packaging/arch/PKGBUILD) builds the latest commit from GitHub.
+
+```sh
+cd packaging/arch
+makepkg -si
+```
+
+Elsewhere, install the libraries listed above and run these commands.
+
+```sh
+cmake -B build -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j
+sudo cmake --install build
+```
+
+The `/usr` prefix also installs the lock screen's PAM service in `/etc/pam.d/spiral`. With any other prefix the lock screen uses the `login` service. `spiral --version` prints the installed version.
+
+## Login session
+
+Installing adds a **Spiral** entry to `share/wayland-sessions`. Log out and pick it in your display manager. Spiral sets `XDG_CURRENT_DESKTOP=spiral`, `XDG_SESSION_DESKTOP=spiral` and `XDG_SESSION_TYPE=wayland` for the apps it starts. When it runs the display itself, it also passes these and the display names to systemd user and D-Bus activated services. It does not do this when nested in another desktop.
+
+## Desktop portals
+
+Apps use portals for file dialogs, screenshots and screen sharing. Install `xdg-desktop-portal-wlr` for screenshots and screen sharing and `xdg-desktop-portal-gtk` for the rest. Spiral installs `share/xdg-desktop-portal/spiral-portals.conf` to select them. Screenshots and screen sharing also need Spiral's screen capture protocols, which ship in the same release.
+
 ### Startup options
 
 | Command | Result |
@@ -40,6 +67,7 @@ Press **/**, type **notes**, and press **Enter** to open the first match. Press 
 | `./build/spiral --app files` | Start in the file browser |
 | `./build/spiral --config ./test.conf` | Use a different configuration file |
 | `./build/spiral --startup 'foot'` | Launch a command at startup |
+| `./build/spiral --version` | Print the version |
 | `./build/spiral --help` | List options, app names, and shortcuts |
 
 ## Getting around
