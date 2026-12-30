@@ -213,11 +213,16 @@ static void place_spiral_rects(int cell_size, int gap, double shrink, int count,
     *out_bh = max_y - min_y;
 }
 
+/* The center cell sits mid-screen, so the longer side of the spiral sets the space
+ * needed on both sides of it. */
 static bool spiral_fits(int cell_size, int gap, double shrink, int count,
                         int avail_w, int avail_h, struct spiral_rect *scratch) {
     int bx, by, bw, bh;
     place_spiral_rects(cell_size, gap, shrink, count, scratch, &bx, &by, &bw, &bh);
-    return bw <= avail_w && bh <= avail_h;
+    const struct spiral_rect *c = &scratch[0];
+    int reach_x = max_int(c->x - bx, bx + bw - (c->x + c->w));
+    int reach_y = max_int(c->y - by, by + bh - (c->y + c->h));
+    return c->w + 2 * reach_x <= avail_w && c->h + 2 * reach_y <= avail_h;
 }
 
 void spiral_compute_layout(struct spiral_layout *layout, int count,
@@ -327,8 +332,8 @@ void spiral_compute_layout(struct spiral_layout *layout, int count,
     int bx, by, bw, bh;
     place_spiral_rects(cell_size, gap, shrink, count, layout->rects, &bx, &by, &bw, &bh);
 
-    int shift_x = (output_w - bw) / 2 - bx;
-    int shift_y = top_margin + (avail_h - bh) / 2 - by;
+    int shift_x = (output_w - layout->rects[0].w) / 2 - layout->rects[0].x;
+    int shift_y = top_margin + (avail_h - layout->rects[0].h) / 2 - layout->rects[0].y;
     for (int i = 0; i < count; i++) {
         layout->rects[i].x += shift_x;
         layout->rects[i].y += shift_y;

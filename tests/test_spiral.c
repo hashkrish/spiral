@@ -36,6 +36,7 @@ static void assert_spiral_invariants(const struct spiral_layout *l, int min_gap)
     assert(l->bounds_x >= 0 && l->bounds_y >= 0);
     assert(l->bounds_x + l->bounds_w <= l->output_w);
     assert(l->bounds_y + l->bounds_h <= l->output_h);
+    assert(abs(l->output_w - l->rects[0].w - 2 * l->rects[0].x) <= 1);
 
     for (int i = 0; i < l->cell_count; i++) {
         const struct spiral_rect *a = &l->rects[i];
@@ -120,8 +121,8 @@ static void test_centered_spiral(void) {
             assert(l.bounds_x >= 0 && l.bounds_y > 0);
             assert(l.bounds_x + l.bounds_w <= l.output_w);
             assert(l.bounds_y + l.bounds_h <= l.output_h);
-            assert(abs(l.output_w - l.bounds_w - 2 * l.bounds_x) <= 1);
-            assert(abs(l.output_h - l.bounds_h - 2 * l.bounds_y) <= 1);
+            assert(abs(l.output_w - l.rects[0].w - 2 * l.rects[0].x) <= 1);
+            assert(abs(l.output_h - l.rects[0].h - 2 * l.rects[0].y) <= 1);
             assert_spiral_invariants(&l, l.gap);
             assert(spiral_hit_test(&l, l.bounds_x, l.bounds_y - 1) == -1);
             assert(spiral_hit_test(&l, l.bounds_x, l.bounds_y + l.bounds_h) == -1);
@@ -379,11 +380,11 @@ static void test_fixed_cell_size(void) {
     assert(spiral_next_cell_size_preset(320, +1) == 320);
 
     struct spiral_layout l = {0};
-    spiral_layout_ui(&l, 9, 1280, 800, 160, 0.0, -1);
-    assert(l.cell_size == 160);
-    assert(l.rects[0].w == 160 && l.rects[0].h == 160);
-    assert(abs(l.output_w - l.bounds_w - 2 * l.bounds_x) <= 1);
-    assert(abs(l.output_h - l.bounds_h - 2 * l.bounds_y) <= 1);
+    spiral_layout_ui(&l, 9, 1280, 800, 128, 0.0, -1);
+    assert(l.cell_size == 128);
+    assert(l.rects[0].w == 128 && l.rects[0].h == 128);
+    assert(abs(l.output_w - l.rects[0].w - 2 * l.rects[0].x) <= 1);
+    assert(abs(l.output_h - l.rects[0].h - 2 * l.rects[0].y) <= 1);
     assert_spiral_invariants(&l, l.gap);
 
     /* Oversized fixed cell size gracefully fits inside viewport */
