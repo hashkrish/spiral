@@ -60,11 +60,11 @@ Every spiral view shares the same controls:
 
 ## 4. Architecture & Persistence
 
-- **No extra UI toolkits**: Keep Spiral on `wlroots-0.20`, `cairo`, `pangocairo`, `xkbcommon`, `json-c`, `libcurl`, `sqlite3`, `libpam`, `libsystemd` (sd-bus), and `xcb` for XWayland.
+- **No extra UI toolkits**: Keep Spiral on `wlroots-0.20`, `cairo`, `pangocairo`, `xkbcommon`, `json-c`, `libcurl`, `libinput`, `sqlite3`, `libpam`, `libsystemd` (sd-bus), and `xcb` for XWayland.
 - **Essentials are built in**: launcher, wallpaper, notifications, and lock screen are part of Spiral. Do not depend on external bars, launchers, daemons, or lockers. Do not introduce GTK, Qt, or external helper windows for built-in Spiral UI.
 - **Clean module split (Spiral Design System)**:
   - `include/spiral_ds.h`: pure-C design tokens (`SPIRAL_DS_*`), icon registry (`enum spiral_ds_icon`), and canonical data specs (`spiral_tile_spec`, `spiral_center_spec`, `spiral_screen_spec`). Zero Wayland/Cairo dependencies.
-  - `spiral_core` (`src/spiral_layout.c`, `src/spiral_config.c`, `src/spiral_widgets.c`, `src/spiral_learner.c`, `src/spiral_db.c`, `src/spiral_llm.c`, `src/spiral_settings.c`, `src/spiral_apps.c`, `src/spiral_search.c`, `src/spiral_weather.c`): pure C logic with no Wayland/Cairo dependencies, unit-tested in `tests/test_spiral.c`. Built-in apps emit `spiral_screen_spec` via `*_build_screen()`.
+  - `spiral_core` (`src/spiral_layout.c`, `src/spiral_config.c`, `src/spiral_widgets.c`, `src/spiral_learner.c`, `src/spiral_db.c`, `src/spiral_llm.c`, `src/spiral_settings.c`, `src/spiral_apps.c`, `src/spiral_search.c`, `src/spiral_weather.c`, `src/spiral_notify.c`, `src/spiral_actions.c`, `src/spiral_switcher.c`, `src/spiral_osd.c`, `src/spiral_shot_path.c`): pure C logic with no Wayland/Cairo dependencies, unit-tested in `tests/test_spiral.c`. Built-in apps emit `spiral_screen_spec` via `*_build_screen()`.
   - `spiral_ui` (`include/spiral_ui.h`, `src/spiral_ui.c`): reusable Cairo/Pango design system renderer implementing `spiral_ui_draw_icon()`, `spiral_ui_draw_core()`, `spiral_ui_draw_tile()`, `spiral_ui_draw_center_input()`, and `spiral_ui_render_screen()`.
   - `src/spiral_render.c`: thin compositor adapter wrapping `spiral_ui` into `wlr_buffer`s (plus live System battery/CPU/RAM overlays on the Home spiral).
   - `src/spiral_layer.c`, `src/spiral_xwayland.c`: layer-shell arrangement and X11 windows.
@@ -75,6 +75,10 @@ Every spiral view shares the same controls:
   - `src/spiral_keys.c`: keybindings and per-view key handlers (shared `handle_spiral_nav_key()` across Home, Settings, and all essential apps).
   - `src/spiral_window.c`: toplevels, popups, decorations, activation, keyboard focus, fit, cycling.
   - `src/spiral_output.c`: outputs, frames, scales, layout changes. Seat, window and output each own their listeners through `_init`/`_finish`; calls between these files are declared in `include/spiral_internal.h`.
+  - `src/spiral_pointer.c` (libinput settings, pointer constraints, relative motion), `src/spiral_ime.c` (text input and input methods), `src/spiral_mediakeys.c`, `src/spiral_power.c` (display power), `src/spiral_capture.c` (screenshots, capture protocols), `src/spiral_gpu.c` (renderer recovery), `src/spiral_session.c` (session environment).
+  - `src/spiral_sub.c`: Home sub-spirals ("Why here", AI confirmation). `src/spiral_switcher_view.c`: the `Alt+Tab` overlay.
+  - A new cached scene buffer or texture must also be dropped in `spiral_gpu.c`. A new view that can show private content must close or hide in `spiral_lock()`.
+  - AI actions go through the allowlist in `spiral_actions.c` and always need the user's confirmation. Never add settings that run commands, move data off the machine or weaken locking.
 - **Creating a new Spiral app**:
   1. Add an `enum spiral_app_kind` entry and pure-C state/actions in `spiral_apps.c` (or its own `spiral_core` module).
   2. Emit a `struct spiral_screen_spec` with `rank 0` as the center hub (`spiral_ds_icon`, concise `title` + `subline`, optional `meter` / `has_dot` / `is_color` / `is_path`), and lay out active tiles via `spiral_layout_ui(..., app->cell_count, width, height, cfg->cell_size, cfg->cell_shrink, cfg->cell_gap)`.
@@ -94,7 +98,7 @@ Before finishing changes in `spiral/`:
    ```bash
    cmake -B build && cmake --build build -j
    ```
-2. Run unit tests:
+2. Run unit and headless compositor tests:
    ```bash
    ctest --test-dir build --output-on-failure
    ```

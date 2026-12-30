@@ -56,7 +56,7 @@ Installing adds a **Spiral** entry to `share/wayland-sessions`. Log out and pick
 
 ## Desktop portals
 
-Apps use portals for file dialogs, screenshots and screen sharing. Install `xdg-desktop-portal-wlr` for screenshots and screen sharing and `xdg-desktop-portal-gtk` for the rest. Spiral installs `share/xdg-desktop-portal/spiral-portals.conf` to select them. Screenshots and screen sharing also need Spiral's screen capture protocols, which ship in the same release.
+Apps use portals for file dialogs, screenshots and screen sharing. Install `xdg-desktop-portal-wlr` for screenshots and screen sharing, `slurp` so that it can ask which screen to share, and `xdg-desktop-portal-gtk` for the rest. Spiral installs `share/xdg-desktop-portal/spiral-portals.conf` to select them.
 
 ### Startup options
 
